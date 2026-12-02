@@ -4,6 +4,8 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // An inline (empty) PostCSS config stops Vite from walking up to the frontend's postcss.config.js, which needs tailwindcss.
+  css: { postcss: { plugins: [] } },
   test: {
     globals: true,
     environment: 'node',

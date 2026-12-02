@@ -21,7 +21,12 @@ import { createSafeExecutors } from './workflowActionsSafe.js';
 import { ActionError, UnsupportedActionError, MAX_WAIT_MS, pausedResult } from './workflowErrors.js';
 import { createRequire } from 'node:module';
 
-const { businessMetrics } = createRequire(import.meta.url)('../../shared/business-metrics.cjs');
+// Metrics are optional here: the frontend unit tests import this module without the backend's dependencies installed.
+let recordStatusChange = () => {};
+try {
+  const { businessMetrics } = createRequire(import.meta.url)('../../shared/business-metrics.cjs');
+  recordStatusChange = (from, to) => businessMetrics.recordStatusChange(from, to);
+} catch { /* prom-client is not installed: nothing to count */ }
 
 export { ActionError, UnsupportedActionError, MAX_WAIT_MS, pausedResult };
 
@@ -299,7 +304,7 @@ export function createActionRunner(deps) {
     });
 
     if (result.changed) {
-      if (result.row && result.before && result.row.status !== result.before.status) businessMetrics.recordStatusChange(result.before.status, result.row.status);
+      if (result.row && result.before && result.row.status !== result.before.status) recordStatusChange(result.before.status, result.row.status);
       ctx.ticket = { ...(ctx.ticket || {}), ...result.row };
       if (afterTicketChange) {
         try { await afterTicketChange({ tenantId, ticketId, before: result.before, ticket: result.row, changes: result.to, actorUserId: ctx.actorUserId }); }
