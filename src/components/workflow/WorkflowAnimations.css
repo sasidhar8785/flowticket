@@ -1,0 +1,6 @@
+
+@keyframes workflow-dash {
+  to {
+    stroke-dashoffset: -10;
+  }
+}

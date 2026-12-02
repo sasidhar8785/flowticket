@@ -1,0 +1,270 @@
+---
+# PostgreSQL Restore Job
+# Restores database from S3 backup
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-restore-script
+  namespace: flowticket
+data:
+  restore.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "====================================="
+    echo "PostgreSQL Restore Procedure"
+    echo "====================================="
+    echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    
+    # Configuration
+    RESTORE_TYPE="${RESTORE_TYPE:-latest}"  # latest, timestamp, pitr
+    RESTORE_TIMESTAMP="${RESTORE_TIMESTAMP:-}"
+    S3_BUCKET="${S3_BACKUP_BUCKET:-flowticket-backups}"
+    S3_PREFIX="${S3_PREFIX:-postgresql}"
+    RESTORE_DIR="/restore"
+    
+    # Determine which backup to restore
+    if [ "${RESTORE_TYPE}" = "latest" ]; then
+      echo "Finding latest backup..."
+      BACKUP_NAME=$(aws s3 ls s3://${S3_BUCKET}/${S3_PREFIX}/ | grep flowticket_backup | tail -1 | awk '{print $4}')
+    elif [ "${RESTORE_TYPE}" = "timestamp" ]; then
+      if [ -z "${RESTORE_TIMESTAMP}" ]; then
+        echo "ERROR: RESTORE_TIMESTAMP not set for timestamp restore"
+        exit 1
+      fi
+      echo "Finding backup closest to ${RESTORE_TIMESTAMP}..."
+      BACKUP_NAME=$(aws s3 ls s3://${S3_BUCKET}/${S3_PREFIX}/ | grep flowticket_backup | \
+        awk '{print $4}' | grep "${RESTORE_TIMESTAMP}" | head -1)
+    fi
+    
+    if [ -z "${BACKUP_NAME}" ]; then
+      echo "ERROR: No suitable backup found"
+      exit 1
+    fi
+    
+    echo "Selected backup: ${BACKUP_NAME}"
+    echo "S3 Location: s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/"
+    
+    # Download backup
+    echo "Downloading backup from S3..."
+    mkdir -p "${RESTORE_DIR}"
+    aws s3 sync "s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/" "${RESTORE_DIR}/"
+    
+    # Verify checksums
+    echo "Verifying backup integrity..."
+    cd "${RESTORE_DIR}"
+    sha256sum -c ${BACKUP_NAME}_checksums.txt
+    
+    if [ $? -ne 0 ]; then
+      echo "ERROR: Checksum verification failed"
+      exit 1
+    fi
+    
+    echo "✓ Backup integrity verified"
+    
+    # Stop all connections to database
+    echo "Terminating active connections..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${POSTGRES_DB}' AND pid <> pg_backend_pid();"
+    
+    # Drop and recreate database
+    echo "Dropping and recreating database..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "DROP DATABASE IF EXISTS ${POSTGRES_DB};"
+    
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "CREATE DATABASE ${POSTGRES_DB};"
+    
+    # Restore from logical backup
+    echo "Restoring database from pg_dump..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" pg_restore \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${POSTGRES_DB}" \
+      -Fc -v \
+      "${RESTORE_DIR}/${BACKUP_NAME}.dump"
+    
+    # Verify restoration
+    echo "Verifying restoration..."
+    TABLE_COUNT=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${POSTGRES_DB}" \
+      -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';")
+    
+    echo "Tables restored: ${TABLE_COUNT}"
+    
+    if [ ${TABLE_COUNT} -lt 10 ]; then
+      echo "WARNING: Expected more tables. Restoration may be incomplete."
+    fi
+    
+    # Run post-restore checks
+    echo "Running post-restore integrity checks..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${POSTGRES_DB}" <<-EOSQL
+      -- Check ticket count
+      SELECT 'Tickets: ' || COUNT(*) FROM tickets;
+      
+      -- Check user count
+      SELECT 'Users: ' || COUNT(*) FROM users;
+      
+      -- Check tenant count
+      SELECT 'Tenants: ' || COUNT(*) FROM tenants;
+      
+      -- Verify foreign key constraints
+      SELECT COUNT(*) AS broken_fks FROM (
+        SELECT conname, conrelid::regclass, confrelid::regclass
+        FROM pg_constraint
+        WHERE contype = 'f'
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_class WHERE oid = confrelid
+        )
+      ) AS broken;
+    EOSQL
+    
+    # Send success notification
+    if [ ! -z "${SLACK_WEBHOOK_URL}" ]; then
+      curl -X POST "${SLACK_WEBHOOK_URL}" \
+        -H 'Content-Type: application/json' \
+        -d '{
+          "text": "✅ PostgreSQL Restore Completed",
+          "attachments": [{
+            "color": "good",
+            "fields": [
+              {"title": "Backup Restored", "value": "'"${BACKUP_NAME}"'", "short": true},
+              {"title": "Tables", "value": "'"${TABLE_COUNT}"'", "short": true},
+              {"title": "Timestamp", "value": "'"$(date -u)"'"}
+            ]
+          }]
+        }'
+    fi
+    
+    echo "====================================="
+    echo "Restore completed successfully!"
+    echo "====================================="
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-restore
+  namespace: flowticket
+  labels:
+    app: postgres-restore
+    component: backup
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: postgres-restore
+    spec:
+      restartPolicy: Never
+      serviceAccountName: postgres-backup
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: restore
+          image: postgres:15-alpine
+          command:
+            - /bin/bash
+            - /scripts/restore.sh
+          env:
+            - name: RESTORE_TYPE
+              value: "latest"  # Change to: latest, timestamp, pitr
+            # - name: RESTORE_TIMESTAMP
+            #   value: "20251001"  # Uncomment for timestamp restore
+            - name: POSTGRES_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: POSTGRES_HOST
+            - name: POSTGRES_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: POSTGRES_PORT
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: POSTGRES_DB
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: AWS_DEFAULT_REGION
+            - name: S3_BACKUP_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: S3_BACKUP_BUCKET
+            - name: S3_PREFIX
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: S3_PREFIX
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: SLACK_WEBHOOK_URL
+                  optional: true
+          resources:
+            requests:
+              cpu: 1000m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+          volumeMounts:
+            - name: restore-script
+              mountPath: /scripts
+            - name: restore-storage
+              mountPath: /restore
+      volumes:
+        - name: restore-script
+          configMap:
+            name: postgres-restore-script
+            defaultMode: 0755
+        - name: restore-storage
+          emptyDir:
+            sizeLimit: 20Gi

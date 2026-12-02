@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Build
+        run: npm run build
+
+  backend:
+    name: Backend (install, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend-ex
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: flowticket
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: flowticket
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flowticket"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      # Throwaway values for the ephemeral CI services above; never reuse them anywhere else.
+      TEST_DB_HOST: localhost
+      TEST_DB_PORT: '5432'
+      TEST_DB_NAME: flowticket
+      TEST_DB_USER: flowticket
+      TEST_DB_PASSWORD: ci_only_password
+      TEST_REDIS_URL: redis://localhost:6379
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_NAME: flowticket
+      DB_USER: flowticket
+      DB_PASSWORD: ci_only_password
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-only-jwt-secret-not-for-production-0123456789
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend-ex/package-lock.json
+
+      # `npm run setup` = npm ci here + npm ci in every microservice that has its own package.json.
+      - name: Install dependencies
+        run: npm run setup
+
+      - name: Migration lint
+        run: npm run lint:migrations
+
+      # Static check of backend-ex/monitoring and k8s/monitoring: every metric an alert rule or Grafana panel uses is declared by
+      # a service, scrape targets are registry services, Alertmanager routes are valid. No Prometheus needed.
+      - name: Monitoring config check
+        run: npm run check:monitoring
+
+      - name: Run migrations
+        run: npm run migrate -- --strict
+
+      - name: Unit tests
+        run: npm run test:unit
+
+  # Builds the all-in-one images from the root docker-compose.yml, starts the stack through install.sh and checks
+  # the public port: SPA, API health, sign-up of the first (admin) user, login. Tears everything down afterwards.
+  docker-smoke:
+    name: Docker all-in-one smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: flowticket-ci
+      FLOWTICKET_ENV_FILE: ${{ github.workspace }}/ci.env
+      FLOWTICKET_WAIT_SECONDS: '600'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install (build images, start, wait until healthy)
+        run: ./install.sh --port 8099
+
+      - name: SPA is served
+        run: |
+          curl -fsS http://localhost:8099/ | grep -q '<div id="root">'
+          asset=$(curl -fsS http://localhost:8099/ | grep -o '/assets/[^"]*\.js' | head -n 1)
+          test -n "$asset"
+          curl -fsSI "http://localhost:8099$asset" | grep -i 'cache-control' | grep -q immutable
+          # unknown client-side route falls back to the SPA
+          curl -fsS http://localhost:8099/tickets/123 | grep -q '<div id="root">'
+
+      - name: API health through nginx
+        run: curl -fsS http://localhost:8099/api/health | grep -q healthy
+
+      - name: First user becomes administrator, login works
+        run: |
+          set -eu
+          BASE=http://localhost:8099
+          curl -fsS -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' \
+            -d '{"name":"CI Admin","email":"ci-admin@example.com","password":"CiAdmin-Passw0rd!","company":"CI Org"}'
+          echo
+          out=$(curl -fsS -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' \
+            -d '{"email":"ci-admin@example.com","password":"CiAdmin-Passw0rd!"}')
+          echo "$out" | grep -q 'accessToken'
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker compose --env-file "$FLOWTICKET_ENV_FILE" logs --tail 200
+
+      - name: Tear down
+        if: always()
+        run: docker compose --env-file "$FLOWTICKET_ENV_FILE" down -v

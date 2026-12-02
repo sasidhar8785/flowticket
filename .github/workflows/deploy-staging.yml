@@ -1,0 +1,250 @@
+name: Deploy to Staging
+
+# Manual only: requires your own cluster and the KUBECONFIG_STAGING secret.
+on:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository }}/flowticket
+  NAMESPACE: flowticket-staging
+
+jobs:
+  deploy-staging:
+    name: Deploy to Staging Environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: https://staging.flowticket.yourdomain.com
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+      
+      - name: Configure kubectl context
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBECONFIG_STAGING }}" | base64 -d > $HOME/.kube/config
+          kubectl config use-context staging-cluster
+      
+      - name: Verify cluster connection
+        run: |
+          kubectl cluster-info
+          kubectl get nodes
+      
+      - name: Create namespace if not exists
+        run: |
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+      
+      - name: Apply Kubernetes manifests
+        run: |
+          # Apply base resources
+          kubectl apply -f k8s/base/namespace.yaml -n ${{ env.NAMESPACE }}
+          kubectl apply -f k8s/base/configmaps/ -n ${{ env.NAMESPACE }}
+          kubectl apply -f k8s/base/secrets/ -n ${{ env.NAMESPACE }}
+          
+          # Apply infrastructure
+          kubectl apply -f k8s/infrastructure/ -n ${{ env.NAMESPACE }}
+          
+          # Wait for infrastructure to be ready
+          echo "Waiting for infrastructure pods..."
+          kubectl wait --for=condition=ready pod -l app=postgres -n ${{ env.NAMESPACE }} --timeout=300s
+          kubectl wait --for=condition=ready pod -l app=redis -n ${{ env.NAMESPACE }} --timeout=300s
+          kubectl wait --for=condition=ready pod -l app=meilisearch -n ${{ env.NAMESPACE }} --timeout=300s
+      
+      - name: Update image tags for all services
+        run: |
+          # Update API Gateway
+          kubectl set image deployment/api-gateway -n ${{ env.NAMESPACE }} \
+            api-gateway=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-api-gateway:${{ github.sha }}
+          
+          # Update all microservices
+          for service in auth-service ticket-service analytics-service user-service tenant-service \
+                         workflow-service reports-service kb-service notification-service files-service \
+                         configuration-service cmdb-service cloud-monitoring-service api-security-service \
+                         docs-engine ai-assistant sla-service integration-engine search-service \
+                         board-service websocket-service sso-service ai-enhanced-service \
+                         advanced-analytics-service security-hardening-service performance-optimization-service; do
+            echo "Updating $service..."
+            kubectl set image deployment/$service -n ${{ env.NAMESPACE }} \
+              $service=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-$service:${{ github.sha }} || true
+          done
+          
+          # Update frontend
+          kubectl set image deployment/frontend -n ${{ env.NAMESPACE }} \
+            frontend=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ github.sha }} || true
+      
+      - name: Wait for deployments to roll out
+        run: |
+          echo "Waiting for API Gateway rollout..."
+          kubectl rollout status deployment/api-gateway -n ${{ env.NAMESPACE }} --timeout=5m
+          
+          echo "Waiting for core services rollout..."
+          kubectl rollout status deployment/auth-service -n ${{ env.NAMESPACE }} --timeout=5m || true
+          kubectl rollout status deployment/ticket-service -n ${{ env.NAMESPACE }} --timeout=5m || true
+          kubectl rollout status deployment/user-service -n ${{ env.NAMESPACE }} --timeout=5m || true
+      
+      - name: Run database migrations
+        run: |
+          echo "Running database migrations..."
+          kubectl exec -n ${{ env.NAMESPACE }} deployment/api-gateway -- \
+            node /app/scripts/run-migrations.js || true
+      
+      - name: Health check - API Gateway
+        run: |
+          echo "Checking API Gateway health..."
+          kubectl port-forward -n ${{ env.NAMESPACE }} svc/api-gateway 3080:3080 &
+          PF_PID=$!
+          sleep 5
+          
+          curl -f http://localhost:3080/health || (kill $PF_PID && exit 1)
+          kill $PF_PID
+      
+      - name: Health check - Auth Service
+        run: |
+          echo "Checking Auth Service health..."
+          kubectl port-forward -n ${{ env.NAMESPACE }} svc/auth-service 3001:3001 &
+          PF_PID=$!
+          sleep 5
+          
+          curl -f http://localhost:3001/health || (kill $PF_PID && exit 1)
+          kill $PF_PID
+      
+      - name: Get deployment status
+        run: |
+          echo "=== Deployment Status ===" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -n ${{ env.NAMESPACE }} >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "=== Services ===" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          kubectl get svc -n ${{ env.NAMESPACE }} >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+      
+      - name: Run smoke tests
+        run: |
+          echo "Running smoke tests..."
+          
+          # Test API Gateway
+          kubectl port-forward -n ${{ env.NAMESPACE }} svc/api-gateway 3080:3080 &
+          PF_PID=$!
+          sleep 5
+          
+          echo "✅ API Gateway: $(curl -s http://localhost:3080/health)"
+          
+          kill $PF_PID
+      
+      - name: Notify Slack on success
+        if: success()
+        uses: slackapi/slack-github-action@v1.24.0
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_STAGING }}
+          payload: |
+            {
+              "text": "✅ Staging Deployment Successful",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Flow Ticket Verse - Staging Deployment*\n✅ Deployment completed successfully!"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Commit:*\n${{ github.sha }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Branch:*\n${{ github.ref_name }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Deployed by:*\n${{ github.actor }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Environment:*\nStaging"
+                    }
+                  ]
+                }
+              ]
+            }
+        continue-on-error: true
+      
+      - name: Notify Slack on failure
+        if: failure()
+        uses: slackapi/slack-github-action@v1.24.0
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_STAGING }}
+          payload: |
+            {
+              "text": "❌ Staging Deployment Failed",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Flow Ticket Verse - Staging Deployment*\n❌ Deployment failed! Please investigate."
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Commit:*\n${{ github.sha }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Logs:*\n<https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Logs>"
+                    }
+                  ]
+                }
+              ]
+            }
+        continue-on-error: true
+  
+  # Run integration tests against staging
+  integration-tests:
+    name: Integration Tests (Staging)
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    timeout-minutes: 15
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Run integration tests
+        run: npm run test:integration
+        env:
+          API_BASE_URL: https://staging-api.flowticket.yourdomain.com
+          TEST_USER_EMAIL: ${{ secrets.STAGING_TEST_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.STAGING_TEST_PASSWORD }}
+      
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: test-results/

@@ -1,0 +1,96 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.pid
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Uploads
+backend-ex/uploads/*
+uploads/*
+!uploads/.gitkeep
+
+# Test artifacts
+test-*.txt
+*.test.log
+
+# Production Secrets (NEVER COMMIT)
+k8s/base/secrets/production-secrets.yaml
+/tmp/flowticket-secrets-*.txt
+*.pem
+*.key
+*.crt
+*-secret.yaml
+*-secrets.yaml
+
+# Kubernetes Sensitive Files
+kubeconfig
+*.kubeconfig
+.kube/
+
+# Environment files (never commit real values; keep *.example templates)
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+!.env.*.example
+!**/.env.*.example
+
+# Backup and Old Files
+*.bak
+*.old
+*-old.*
+*-backup.*
+!k8s/backup/deploy-backup.sh
+*Corrupted*
+*~
+*.swp
+*.swo
+
+# Build output / coverage
+dist/
+**/dist/
+coverage/
+**/coverage/
+playwright-report/
+test-results/
+
+# Logs and uploads (any depth)
+**/logs/
+**/uploads/*
+!**/uploads/.gitkeep
+
+# OS / tooling artifacts
+.DS_Store
+**/.DS_Store
+bun.lockb
+.claude-flow/
+.swarm/
+.claude/settings.local.json
+agentdb.rvf
+agentdb.rvf.lock
+ruvector.db
+
+# Database / uploads backups written by ./install.sh backup
+backups/

@@ -1,0 +1,64 @@
+# ==============================================================================
+# Metricbeat Configuration - Infrastructure & Application Metrics
+# ==============================================================================
+
+metricbeat.modules:
+
+# Docker Container Metrics
+- module: docker
+  metricsets:
+    - container
+    - cpu
+    - diskio
+    - healthcheck
+    - info
+    - memory
+    - network
+  hosts: ["unix:///var/run/docker.sock"]
+  period: 10s
+  enabled: true
+
+# System Metrics
+- module: system
+  metricsets:
+    - cpu
+    - load
+    - memory
+    - network
+    - process
+    - process_summary
+    - uptime
+  enabled: true
+  period: 10s
+  processes: ['.*']
+
+# PostgreSQL
+- module: postgresql
+  metricsets: ["database", "bgwriter", "activity"]
+  hosts: ["postgres://flowticket-postgres-dedicated:5432/flowticket_production?sslmode=disable"]
+  username: "${POSTGRES_MONITOR_USER:flowticket}"
+  password: "${POSTGRES_MONITOR_PASSWORD}"
+  period: 30s
+
+# Redis
+- module: redis
+  metricsets: ["info", "keyspace"]
+  hosts: ["flowticket-redis-dedicated:6379"]
+  period: 10s
+
+# Output
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.kibana:
+  host: "http://kibana:5601"
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.dashboards.enabled: true
+
+processors:
+  - add_docker_metadata: ~
+  - add_host_metadata: ~

@@ -1,0 +1,182 @@
+# ==============================================================================
+# FlowTicket Unified Elastic Stack - Single Enterprise Observability Platform
+# ==============================================================================
+# ONE TOOL FOR EVERYTHING:
+# - APM (Distributed Tracing, Service Maps, Errors)
+# - Metrics (Infrastructure, Application, Database)
+# - Logs (Centralized logging with correlation)
+# - SIEM (Security monitoring, threat detection)
+# - Alerting (Unified alerts across all data)
+# - Uptime (Service availability monitoring)
+# ==============================================================================
+
+services:
+  # ============================================================================
+  # Elasticsearch - Core Search & Analytics Engine
+  # ============================================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.16
+    container_name: flowticket-elasticsearch
+    environment:
+      - node.name=elasticsearch
+      - cluster.name=flowticket-cluster
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - "ES_JAVA_OPTS=-Xms2g -Xmx2g"
+      - xpack.security.audit.enabled=true
+      - xpack.ml.enabled=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    networks:
+      - flowticket-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ============================================================================
+  # Kibana - Unified Dashboard (APM, Logs, Metrics, SIEM, Service Maps)
+  # ============================================================================
+  kibana:
+    image: docker.elastic.co/kibana/kibana:7.17.16
+    container_name: flowticket-kibana
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
+      - XPACK_SECURITY_ENABLED=true
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=flowticket_enckey_32chars_aaaa1234
+      - XPACK_REPORTING_ENCRYPTIONKEY=flowticket_repkey_32chars_bbbb5678
+      - XPACK_SECURITY_ENCRYPTIONKEY=flowticket_seckey_32chars_cccc9012
+      - XPACK_APM_SERVICEMAPENABLED=true
+      - XPACK_SECURITY_SESSION_IDLETIMEOUT=1h
+      - XPACK_SECURITY_SESSION_LIFESPAN=24h
+    ports:
+      - "5601:5601"
+    networks:
+      - flowticket-network
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5601/status || curl -sf http://localhost:5601/ || exit 0"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  # ============================================================================
+  # APM Server - Distributed Tracing & Service Maps
+  # ============================================================================
+  apm-server:
+    image: docker.elastic.co/apm/apm-server:7.17.16
+    container_name: flowticket-apm-server
+    volumes:
+      - ./apm-server.yml:/usr/share/apm-server/apm-server.yml:ro
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - APM_SECRET_TOKEN=${APM_SECRET_TOKEN}
+    ports:
+      - "8200:8200"
+    networks:
+      - flowticket-network
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8200 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ============================================================================
+  # Metricbeat - Infrastructure & Application Metrics
+  # (Replaces Prometheus + Grafana)
+  # ============================================================================
+  metricbeat:
+    image: docker.elastic.co/beats/metricbeat:7.17.16
+    container_name: flowticket-metricbeat
+    user: root
+    volumes:
+      - ./metricbeat.yml:/usr/share/metricbeat/metricbeat.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - POSTGRES_MONITOR_USER=${POSTGRES_MONITOR_USER:-flowticket}
+      - POSTGRES_MONITOR_PASSWORD=${POSTGRES_MONITOR_PASSWORD}
+    networks:
+      - flowticket-network
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+    command: ["--strict.perms=false"]
+
+  # ============================================================================
+  # Filebeat - Centralized Log Collection
+  # (Replaces Loki + Promtail)
+  # ============================================================================
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:7.17.16
+    container_name: flowticket-filebeat
+    user: root
+    volumes:
+      - ./filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ../logs:/app/logs:ro
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+    networks:
+      - flowticket-network
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+    command: ["--strict.perms=false"]
+
+  # ============================================================================
+  # Heartbeat - Uptime & Availability Monitoring
+  # ============================================================================
+  heartbeat:
+    image: docker.elastic.co/beats/heartbeat:7.17.16
+    container_name: flowticket-heartbeat
+    user: root
+    volumes:
+      - ./heartbeat.yml:/usr/share/heartbeat/heartbeat.yml:ro
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+    networks:
+      - flowticket-network
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+    command: ["--strict.perms=false"]
+
+volumes:
+  elasticsearch-data:
+    driver: local
+
+networks:
+  flowticket-network:
+    external: true

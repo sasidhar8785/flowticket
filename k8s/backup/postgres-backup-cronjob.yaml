@@ -1,0 +1,303 @@
+---
+# PostgreSQL Backup CronJob
+# Automated backups every 6 hours with S3 upload
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-backup-script
+  namespace: flowticket
+data:
+  backup.sh: |
+    #!/bin/bash
+    set -e
+    
+    # Configuration
+    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+    BACKUP_NAME="flowticket_backup_${TIMESTAMP}"
+    LOCAL_BACKUP_DIR="/backups"
+    S3_BUCKET="${S3_BACKUP_BUCKET:-flowticket-backups}"
+    S3_PREFIX="${S3_PREFIX:-postgresql}"
+    RETENTION_DAYS="${RETENTION_DAYS:-90}"
+    
+    echo "[$(date)] Starting PostgreSQL backup: ${BACKUP_NAME}"
+    
+    # Create backup directory
+    mkdir -p ${LOCAL_BACKUP_DIR}
+    
+    # 1. Full database dump (pg_basebackup)
+    echo "[$(date)] Creating full database backup with pg_basebackup..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" pg_basebackup \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -D "${LOCAL_BACKUP_DIR}/${BACKUP_NAME}" \
+      -Ft -z -Xs -P
+    
+    # 2. Logical backup (pg_dump) for easy restoration
+    echo "[$(date)] Creating logical backup with pg_dump..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" pg_dump \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${POSTGRES_DB}" \
+      -Fc -f "${LOCAL_BACKUP_DIR}/${BACKUP_NAME}.dump"
+    
+    # 3. Schema-only backup for documentation
+    echo "[$(date)] Creating schema-only backup..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" pg_dump \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${POSTGRES_DB}" \
+      --schema-only \
+      -f "${LOCAL_BACKUP_DIR}/${BACKUP_NAME}_schema.sql"
+    
+    # 4. Create manifest file
+    cat > "${LOCAL_BACKUP_DIR}/${BACKUP_NAME}_manifest.json" <<EOF
+    {
+      "backup_name": "${BACKUP_NAME}",
+      "timestamp": "${TIMESTAMP}",
+      "database": "${POSTGRES_DB}",
+      "host": "${POSTGRES_HOST}",
+      "backup_type": "full",
+      "retention_days": ${RETENTION_DAYS},
+      "files": {
+        "basebackup": "${BACKUP_NAME}",
+        "logical": "${BACKUP_NAME}.dump",
+        "schema": "${BACKUP_NAME}_schema.sql"
+      }
+    }
+    EOF
+    
+    # 5. Calculate checksums
+    echo "[$(date)] Calculating checksums..."
+    cd "${LOCAL_BACKUP_DIR}"
+    sha256sum ${BACKUP_NAME}* > ${BACKUP_NAME}_checksums.txt
+    
+    # 6. Upload to S3
+    echo "[$(date)] Uploading backup to S3: s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/"
+    aws s3 sync "${LOCAL_BACKUP_DIR}/" "s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/" \
+      --storage-class STANDARD_IA \
+      --exclude "*" \
+      --include "${BACKUP_NAME}*"
+    
+    # 7. Verify upload
+    echo "[$(date)] Verifying S3 upload..."
+    aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/" --recursive
+    
+    # 8. Cleanup old local backups (keep last 3)
+    echo "[$(date)] Cleaning up old local backups..."
+    cd "${LOCAL_BACKUP_DIR}"
+    ls -t | tail -n +4 | xargs -r rm -rf
+    
+    # 9. Cleanup old S3 backups (beyond retention period)
+    echo "[$(date)] Cleaning up S3 backups older than ${RETENTION_DAYS} days..."
+    CUTOFF_DATE=$(date -d "${RETENTION_DAYS} days ago" +%Y%m%d)
+    aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/" | while read -r line; do
+      BACKUP_DATE=$(echo $line | grep -oP 'flowticket_backup_\K\d{8}' || true)
+      if [ ! -z "$BACKUP_DATE" ] && [ "$BACKUP_DATE" -lt "$CUTOFF_DATE" ]; then
+        BACKUP_TO_DELETE=$(echo $line | awk '{print $4}')
+        echo "Deleting old backup: ${BACKUP_TO_DELETE}"
+        aws s3 rm "s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_TO_DELETE}" --recursive
+      fi
+    done
+    
+    # 10. Update backup metrics (for monitoring)
+    BACKUP_SIZE=$(du -sh "${LOCAL_BACKUP_DIR}/${BACKUP_NAME}" | cut -f1)
+    echo "[$(date)] Backup completed successfully!"
+    echo "Backup name: ${BACKUP_NAME}"
+    echo "Backup size: ${BACKUP_SIZE}"
+    echo "S3 location: s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/"
+    
+    # Send success notification to Slack (optional)
+    if [ ! -z "${SLACK_WEBHOOK_URL}" ]; then
+      curl -X POST "${SLACK_WEBHOOK_URL}" \
+        -H 'Content-Type: application/json' \
+        -d '{
+          "text": "✅ PostgreSQL Backup Completed",
+          "attachments": [{
+            "color": "good",
+            "fields": [
+              {"title": "Backup Name", "value": "'"${BACKUP_NAME}"'", "short": true},
+              {"title": "Size", "value": "'"${BACKUP_SIZE}"'", "short": true},
+              {"title": "S3 Location", "value": "s3://'"${S3_BUCKET}"'/'"${S3_PREFIX}"'/'"${BACKUP_NAME}"'/"}
+            ]
+          }]
+        }'
+    fi
+    
+    echo "[$(date)] Backup process finished successfully"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backup-credentials
+  namespace: flowticket
+type: Opaque
+stringData:
+  # PostgreSQL credentials
+  POSTGRES_HOST: "postgres.flowticket.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: "flowticket_user"
+  POSTGRES_PASSWORD: "CHANGE_ME_IN_PRODUCTION"  # Use actual secret
+  POSTGRES_DB: "flowticket"
+  
+  # AWS credentials for S3
+  AWS_ACCESS_KEY_ID: "YOUR_AWS_ACCESS_KEY"
+  AWS_SECRET_ACCESS_KEY: "YOUR_AWS_SECRET_KEY"
+  AWS_DEFAULT_REGION: "us-east-1"
+  
+  # S3 bucket configuration
+  S3_BACKUP_BUCKET: "flowticket-backups"
+  S3_PREFIX: "postgresql"
+  RETENTION_DAYS: "90"
+  
+  # Slack webhook for notifications (optional)
+  SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: flowticket
+  labels:
+    app: postgres-backup
+    component: backup
+spec:
+  # Run every 6 hours: 00:00, 06:00, 12:00, 18:00 UTC
+  schedule: "0 */6 * * *"
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid  # Don't run concurrent backups
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: postgres-backup
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+          containers:
+            - name: backup
+              image: postgres:15-alpine
+              command:
+                - /bin/bash
+                - /scripts/backup.sh
+              env:
+                - name: POSTGRES_HOST
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_HOST
+                - name: POSTGRES_PORT
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_PORT
+                - name: POSTGRES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_USER
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_PASSWORD
+                - name: POSTGRES_DB
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_DB
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: AWS_DEFAULT_REGION
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_DEFAULT_REGION
+                - name: S3_BACKUP_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: S3_BACKUP_BUCKET
+                - name: S3_PREFIX
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: S3_PREFIX
+                - name: RETENTION_DAYS
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: RETENTION_DAYS
+                - name: SLACK_WEBHOOK_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: SLACK_WEBHOOK_URL
+                      optional: true
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                limits:
+                  cpu: 2000m
+                  memory: 2Gi
+              volumeMounts:
+                - name: backup-script
+                  mountPath: /scripts
+                - name: backup-storage
+                  mountPath: /backups
+          volumes:
+            - name: backup-script
+              configMap:
+                name: postgres-backup-script
+                defaultMode: 0755
+            - name: backup-storage
+              emptyDir:
+                sizeLimit: 20Gi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres-backup
+  namespace: flowticket
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: postgres-backup
+  namespace: flowticket
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: postgres-backup
+  namespace: flowticket
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: postgres-backup
+subjects:
+  - kind: ServiceAccount
+    name: postgres-backup
+    namespace: flowticket

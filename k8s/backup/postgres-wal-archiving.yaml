@@ -1,0 +1,134 @@
+---
+# PostgreSQL WAL Archiving Configuration
+# Enables point-in-time recovery (PITR)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-wal-archiving
+  namespace: flowticket
+data:
+  # PostgreSQL configuration for WAL archiving
+  postgresql-wal.conf: |
+    # WAL Configuration for Point-in-Time Recovery
+    wal_level = replica
+    archive_mode = on
+    archive_command = '/scripts/archive_wal.sh %p %f'
+    archive_timeout = 300  # Archive every 5 minutes
+    
+    # Replication settings
+    max_wal_senders = 10
+    max_replication_slots = 10
+    wal_keep_size = 1GB
+    
+    # Performance settings
+    checkpoint_timeout = 15min
+    max_wal_size = 2GB
+    min_wal_size = 1GB
+    
+    # Logging
+    log_checkpoints = on
+    log_replication_commands = on
+  
+  # WAL archive script
+  archive_wal.sh: |
+    #!/bin/bash
+    # Archive WAL files to S3
+    # Arguments: $1 = WAL file path, $2 = WAL filename
+    
+    set -e
+    
+    WAL_PATH="$1"
+    WAL_FILE="$2"
+    S3_BUCKET="${S3_BACKUP_BUCKET:-flowticket-backups}"
+    S3_PREFIX="${S3_PREFIX:-postgresql}/wal"
+    
+    # Upload to S3 with versioning
+    aws s3 cp "${WAL_PATH}" "s3://${S3_BUCKET}/${S3_PREFIX}/${WAL_FILE}" \
+      --storage-class STANDARD_IA \
+      --metadata "archive-time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    
+    # Verify upload
+    if aws s3 ls "s3://${S3_BUCKET}/${S3_PREFIX}/${WAL_FILE}" > /dev/null 2>&1; then
+      exit 0
+    else
+      echo "ERROR: WAL file upload failed: ${WAL_FILE}" >&2
+      exit 1
+    fi
+  
+  # WAL restore script (for PITR)
+  restore_wal.sh: |
+    #!/bin/bash
+    # Restore WAL files from S3
+    # Arguments: $1 = WAL filename, $2 = destination path
+    
+    set -e
+    
+    WAL_FILE="$1"
+    DEST_PATH="$2"
+    S3_BUCKET="${S3_BACKUP_BUCKET:-flowticket-backups}"
+    S3_PREFIX="${S3_PREFIX:-postgresql}/wal"
+    
+    # Download from S3
+    aws s3 cp "s3://${S3_BUCKET}/${S3_PREFIX}/${WAL_FILE}" "${DEST_PATH}"
+    
+    # Verify download
+    if [ -f "${DEST_PATH}" ]; then
+      exit 0
+    else
+      echo "ERROR: WAL file restore failed: ${WAL_FILE}" >&2
+      exit 1
+    fi
+---
+# PostgreSQL StatefulSet with WAL Archiving
+# This updates the existing postgres deployment
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-wal
+  namespace: flowticket
+data:
+  init-wal.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "Initializing PostgreSQL with WAL archiving..."
+    
+    # Wait for PostgreSQL to be ready
+    until pg_isready -U "${POSTGRES_USER}"; do
+      echo "Waiting for PostgreSQL..."
+      sleep 2
+    done
+    
+    # Enable WAL archiving
+    psql -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" <<-EOSQL
+      -- Enable pg_stat_statements for query monitoring
+      CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+      
+      -- Create replication user
+      DO \$\$
+      BEGIN
+        IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'replicator') THEN
+          CREATE ROLE replicator WITH REPLICATION PASSWORD '${REPLICATION_PASSWORD}' LOGIN;
+        END IF;
+      END
+      \$\$;
+      
+      -- Grant necessary permissions
+      GRANT CONNECT ON DATABASE ${POSTGRES_DB} TO replicator;
+      
+      -- Create replication slot for standby
+      SELECT pg_create_physical_replication_slot('standby_slot') 
+      WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'standby_slot');
+    EOSQL
+    
+    echo "WAL archiving initialized successfully"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-replication
+  namespace: flowticket
+type: Opaque
+stringData:
+  REPLICATION_PASSWORD: "CHANGE_ME_REPLICATION_PASSWORD"
+  REPLICATION_USER: "replicator"

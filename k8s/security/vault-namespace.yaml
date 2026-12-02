@@ -1,0 +1,124 @@
+---
+# HashiCorp Vault Namespace
+# Provides isolated namespace for Vault deployment with security policies
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault
+  labels:
+    name: vault
+    component: security
+    app.kubernetes.io/name: vault
+    app.kubernetes.io/component: secrets-management
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Network Policy - Restrict Vault access to only necessary services
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault-network-policy
+  namespace: vault
+spec:
+  podSelector:
+    matchLabels:
+      app: vault
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow access from production namespace services
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: production
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8200
+    # Allow access from monitoring namespace (for health checks)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8200
+    # Allow internal Vault cluster communication
+    - from:
+        - podSelector:
+            matchLabels:
+              app: vault
+      ports:
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 8201
+  egress:
+    # Allow DNS
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+    # Allow Vault cluster communication
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vault
+      ports:
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 8201
+    # Allow external API access (for cloud KMS, auth providers)
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Resource Quota - Limit resource consumption
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: vault-quota
+  namespace: vault
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi
+    persistentvolumeclaims: "5"
+---
+# Limit Range - Set default resource limits
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: vault-limit-range
+  namespace: vault
+spec:
+  limits:
+    - max:
+        cpu: "2"
+        memory: 4Gi
+      min:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 200m
+        memory: 256Mi
+      type: Container
+    - max:
+        storage: 20Gi
+      min:
+        storage: 1Gi
+      type: PersistentVolumeClaim

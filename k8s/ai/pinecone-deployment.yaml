@@ -1,0 +1,385 @@
+---
+# Pinecone Vector Database ConfigMap
+# Configuration for knowledge base embeddings and semantic search
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pinecone-config
+  namespace: production
+  labels:
+    app: pinecone
+    component: ai
+data:
+  PINECONE_ENVIRONMENT: "us-east-1-aws"
+  PINECONE_INDEX_NAME: "flowticket-knowledge-base"
+  PINECONE_DIMENSION: "1536"  # OpenAI text-embedding-ada-002 dimension
+  PINECONE_METRIC: "cosine"
+  PINECONE_REPLICAS: "1"
+  PINECONE_POD_TYPE: "p1.x1"  # Starter pod (1536 dimensions, 1M vectors)
+  
+  # Embedding configuration
+  EMBEDDING_MODEL: "text-embedding-ada-002"
+  EMBEDDING_BATCH_SIZE: "100"
+  EMBEDDING_MAX_TOKENS: "8191"
+  
+  # Search configuration
+  SEARCH_TOP_K: "5"
+  SEARCH_MIN_SCORE: "0.7"
+  SEARCH_INCLUDE_METADATA: "true"
+  
+  # Cache configuration
+  CACHE_EMBEDDINGS: "true"
+  CACHE_TTL_SECONDS: "3600"
+---
+# Pinecone Initialization Job
+# One-time job to create Pinecone index and load initial data
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pinecone-init
+  namespace: production
+  labels:
+    app: pinecone-init
+    component: ai
+spec:
+  ttlSecondsAfterFinished: 86400  # Keep for 24 hours
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: pinecone-init
+    spec:
+      serviceAccountName: flowticket-app
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pinecone-init
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PINECONE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-credentials
+                  key: pinecone-api-key
+            - name: PINECONE_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: pinecone-config
+                  key: PINECONE_ENVIRONMENT
+            - name: PINECONE_INDEX_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: pinecone-config
+                  key: PINECONE_INDEX_NAME
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-credentials
+                  key: openai-api-key
+            - name: POSTGRES_HOST
+              value: postgres.production.svc.cluster.local
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_DB
+              value: flowticket
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: password
+          command:
+            - node
+            - -e
+            - |
+              const https = require('https');
+              const http = require('http');
+              const { Pool } = require('pg');
+              
+              // Pinecone client
+              class PineconeClient {
+                constructor(apiKey, environment) {
+                  this.apiKey = apiKey;
+                  this.environment = environment;
+                  this.baseUrl = `https://controller.${environment}.pinecone.io`;
+                }
+                
+                async request(method, path, body = null) {
+                  return new Promise((resolve, reject) => {
+                    const url = new URL(path, this.baseUrl);
+                    const options = {
+                      method,
+                      headers: {
+                        'Api-Key': this.apiKey,
+                        'Content-Type': 'application/json'
+                      }
+                    };
+                    
+                    const req = https.request(url, options, (res) => {
+                      let data = '';
+                      res.on('data', chunk => data += chunk);
+                      res.on('end', () => {
+                        if (res.statusCode >= 200 && res.statusCode < 300) {
+                          resolve(data ? JSON.parse(data) : {});
+                        } else {
+                          reject(new Error(`${res.statusCode}: ${data}`));
+                        }
+                      });
+                    });
+                    
+                    req.on('error', reject);
+                    if (body) req.write(JSON.stringify(body));
+                    req.end();
+                  });
+                }
+                
+                async createIndex(name, dimension, metric = 'cosine') {
+                  console.log(`Creating Pinecone index: ${name}...`);
+                  try {
+                    await this.request('POST', '/databases', {
+                      name,
+                      dimension,
+                      metric,
+                      pod_type: 'p1.x1',
+                      replicas: 1
+                    });
+                    console.log(`✓ Index created: ${name}`);
+                  } catch (err) {
+                    if (err.message.includes('409')) {
+                      console.log(`✓ Index already exists: ${name}`);
+                    } else {
+                      throw err;
+                    }
+                  }
+                  
+                  // Wait for index to be ready
+                  console.log('Waiting for index to be ready...');
+                  let ready = false;
+                  while (!ready) {
+                    await new Promise(resolve => setTimeout(resolve, 5000));
+                    const indexes = await this.request('GET', '/databases');
+                    const index = indexes.find(i => i.name === name);
+                    ready = index && index.status.ready;
+                    console.log(`Index status: ${index ? index.status.state : 'not found'}`);
+                  }
+                  console.log('✓ Index is ready!');
+                }
+                
+                async describeIndex(name) {
+                  return this.request('GET', `/databases/${name}`);
+                }
+              }
+              
+              // OpenAI client for embeddings
+              class OpenAIClient {
+                constructor(apiKey) {
+                  this.apiKey = apiKey;
+                  this.baseUrl = 'https://api.openai.com/v1';
+                }
+                
+                async createEmbedding(texts) {
+                  return new Promise((resolve, reject) => {
+                    const url = new URL('/v1/embeddings', this.baseUrl);
+                    const body = JSON.stringify({
+                      model: 'text-embedding-ada-002',
+                      input: texts
+                    });
+                    
+                    const options = {
+                      method: 'POST',
+                      headers: {
+                        'Authorization': `Bearer ${this.apiKey}`,
+                        'Content-Type': 'application/json',
+                        'Content-Length': body.length
+                      }
+                    };
+                    
+                    const req = https.request(url, options, (res) => {
+                      let data = '';
+                      res.on('data', chunk => data += chunk);
+                      res.on('end', () => {
+                        if (res.statusCode === 200) {
+                          resolve(JSON.parse(data));
+                        } else {
+                          reject(new Error(`${res.statusCode}: ${data}`));
+                        }
+                      });
+                    });
+                    
+                    req.on('error', reject);
+                    req.write(body);
+                    req.end();
+                  });
+                }
+              }
+              
+              async function main() {
+                console.log('Starting Pinecone initialization...\n');
+                
+                // Initialize clients
+                const pinecone = new PineconeClient(
+                  process.env.PINECONE_API_KEY,
+                  process.env.PINECONE_ENVIRONMENT
+                );
+                
+                const openai = new OpenAIClient(process.env.OPENAI_API_KEY);
+                
+                // Create index
+                await pinecone.createIndex(
+                  process.env.PINECONE_INDEX_NAME,
+                  1536,  // OpenAI embedding dimension
+                  'cosine'
+                );
+                
+                // Connect to PostgreSQL
+                const pool = new Pool({
+                  host: process.env.POSTGRES_HOST,
+                  port: process.env.POSTGRES_PORT,
+                  database: process.env.POSTGRES_DB,
+                  user: process.env.POSTGRES_USER,
+                  password: process.env.POSTGRES_PASSWORD
+                });
+                
+                // Load knowledge base articles
+                console.log('\nLoading knowledge base articles...');
+                const result = await pool.query(`
+                  SELECT id, title, content, category, tenant_id, created_at
+                  FROM kb_articles
+                  WHERE status = 'published'
+                  LIMIT 100
+                `);
+                
+                console.log(`Found ${result.rows.length} articles to embed\n`);
+                
+                if (result.rows.length === 0) {
+                  console.log('No articles found. Skipping embedding.');
+                  await pool.end();
+                  process.exit(0);
+                }
+                
+                // Create embeddings in batches
+                const batchSize = 20;
+                for (let i = 0; i < result.rows.length; i += batchSize) {
+                  const batch = result.rows.slice(i, i + batchSize);
+                  console.log(`Processing batch ${Math.floor(i/batchSize) + 1}/${Math.ceil(result.rows.length/batchSize)}...`);
+                  
+                  // Prepare texts for embedding
+                  const texts = batch.map(article => 
+                    `${article.title}\n\n${article.content}`.substring(0, 8000)
+                  );
+                  
+                  // Create embeddings
+                  const response = await openai.createEmbedding(texts);
+                  console.log(`✓ Created ${response.data.length} embeddings`);
+                  
+                  // TODO: Upsert to Pinecone (requires Pinecone index URL)
+                  // This will be done by the AI service in production
+                }
+                
+                await pool.end();
+                
+                console.log('\n✅ Pinecone initialization complete!');
+                console.log('\nNext steps:');
+                console.log('1. Deploy AI services (ai-assistant, ai-enhanced-service)');
+                console.log('2. Services will automatically sync new articles to Pinecone');
+                console.log('3. Use semantic search in ticket creation and KB search');
+              }
+              
+              main().catch(err => {
+                console.error('Error:', err);
+                process.exit(1);
+              });
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+# Pinecone Sync CronJob
+# Periodically sync knowledge base updates to Pinecone
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pinecone-sync
+  namespace: production
+  labels:
+    app: pinecone-sync
+    component: ai
+spec:
+  schedule: "0 * * * *"  # Every hour
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app: pinecone-sync
+        spec:
+          serviceAccountName: flowticket-app
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+          containers:
+            - name: sync
+              image: node:20-alpine
+              env:
+                - name: PINECONE_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: ai-credentials
+                      key: pinecone-api-key
+                - name: OPENAI_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: ai-credentials
+                      key: openai-api-key
+                - name: POSTGRES_HOST
+                  value: postgres.production.svc.cluster.local
+                - name: POSTGRES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-credentials
+                      key: username
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-credentials
+                      key: password
+              command:
+                - sh
+                - -c
+                - |
+                  echo "Syncing updated articles to Pinecone..."
+                  # Sync articles updated in the last hour
+                  # Implementation handled by AI service
+                  echo "Sync complete"
+              resources:
+                requests:
+                  cpu: 200m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi

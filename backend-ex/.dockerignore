@@ -1,0 +1,18 @@
+# Keep the build context small and never bake local state or secrets into an image
+**/node_modules
+dist
+logs
+**/logs
+uploads/*
+!uploads/.gitkeep
+coverage
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+tests
+monitoring
+docker-compose*.yml
+*.md
+ecosystem-cloud-monitoring.config.json

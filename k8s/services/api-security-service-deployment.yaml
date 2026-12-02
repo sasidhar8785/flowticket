@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-security-service
+  namespace: flow-ticket-verse
+  labels:
+    app: api-security-service
+    component: security
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api-security-service
+  template:
+    metadata:
+      labels:
+        app: api-security-service
+        component: security
+    spec:
+      containers:
+      - name: api-security-service
+        image: flow-ticket-verse/api-security-service:latest
+        ports:
+        - containerPort: 3014
+          name: http
+        env:
+        - name: NODE_ENV
+          value: "production"
+        - name: PORT
+          value: "3014"
+        - name: DB_HOST
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: host
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_NAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: database
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: username
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: password
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3014
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3014
+          initialDelaySeconds: 10
+          periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-security-service
+  namespace: flow-ticket-verse
+spec:
+  selector:
+    app: api-security-service
+  ports:
+  - port: 3014
+    targetPort: 3014
+    protocol: TCP
+  type: ClusterIP

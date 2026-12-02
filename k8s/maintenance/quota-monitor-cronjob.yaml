@@ -1,0 +1,121 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: quota-monitor
+  namespace: flow-ticket-verse
+  labels:
+    app: quota-monitor
+    component: monitoring
+spec:
+  # Run every 6 hours
+  schedule: "0 */6 * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid  # Don't run multiple instances
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: quota-monitor
+            component: monitoring
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: quota-monitor
+            image: flow-ticket-verse/notification-service:latest
+            imagePullPolicy: IfNotPresent
+            command: ["node", "--experimental-modules", "jobs/quota-monitor.js"]
+            env:
+            - name: NODE_ENV
+              value: "production"
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: host
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: database
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: password
+            resources:
+              requests:
+                memory: "256Mi"
+                cpu: "100m"
+              limits:
+                memory: "512Mi"
+                cpu: "500m"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: monthly-reset-notification
+  namespace: flow-ticket-verse
+  labels:
+    app: monthly-reset-notification
+    component: monitoring
+spec:
+  # Run on 1st of every month at 9 AM UTC
+  schedule: "0 9 1 * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Replace
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: monthly-reset-notification
+            component: monitoring
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: monthly-reset
+            image: flow-ticket-verse/notification-service:latest
+            imagePullPolicy: IfNotPresent
+            command: ["node", "--experimental-modules", "-e", "import('./jobs/quota-monitor.js').then(m => m.sendMonthlyResetNotifications())"]
+            env:
+            - name: NODE_ENV
+              value: "production"
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: host
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: database
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: password
+            resources:
+              requests:
+                memory: "256Mi"
+                cpu: "100m"
+              limits:
+                memory: "512Mi"
+                cpu: "500m"

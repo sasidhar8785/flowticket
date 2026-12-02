@@ -1,0 +1,33 @@
+# Promtail: ships the service log files (backend-ex/logs, mounted at /logs) to Loki.
+# Every line gets job="flowticket" and service_name=<service> (the file name without the PM2 "-out-3" / "-error-3" suffix),
+# the same label name the metrics use, so the Logs Explorer dashboard and the Prometheus panels line up.
+# Files called *-error-*.log also get level="error".
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://flowticket-loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: flowticket_services
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: flowticket
+          __path__: /logs/*.log
+    # The file name is only known after the glob is expanded, so the labels come from a pipeline stage on `filename`.
+    pipeline_stages:
+      - regex:
+          source: filename
+          expression: '^/logs/(?P<service_name>.+?)(?:-(?P<stream>out|error))?(?:-\d+)?\.log$'
+      - template:
+          source: level
+          template: '{{ if eq .stream "error" }}error{{ end }}'
+      - labels:
+          service_name:
+          level:

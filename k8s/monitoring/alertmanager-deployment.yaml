@@ -1,0 +1,222 @@
+---
+# Alertmanager Deployment
+# Alert routing and notification management
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: flowticket-monitoring
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+      slack_api_url: 'YOUR_SLACK_WEBHOOK_URL'  # CONFIGURE THIS
+      pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
+    
+    # Template for notification messages
+    templates:
+      - '/etc/alertmanager/templates/*.tmpl'
+    
+    # Routing tree
+    route:
+      group_by: ['alertname', 'cluster', 'service']
+      group_wait: 10s
+      group_interval: 10s
+      repeat_interval: 12h
+      receiver: 'default'
+      
+      routes:
+        # Critical alerts go to PagerDuty
+        - match:
+            severity: critical
+          receiver: 'pagerduty-critical'
+          continue: true
+        
+        # Critical alerts also go to Slack
+        - match:
+            severity: critical
+          receiver: 'slack-critical'
+        
+        # Warning alerts go to Slack
+        - match:
+            severity: warning
+          receiver: 'slack-warnings'
+        
+        # Business metrics alerts
+        - match:
+            category: business
+          receiver: 'slack-business'
+        
+        # Database alerts
+        - match:
+            category: database
+          receiver: 'slack-infrastructure'
+        
+        # Security alerts
+        - match:
+            category: security
+          receiver: 'slack-security'
+          group_wait: 0s
+    
+    # Alert receivers/integrations
+    receivers:
+      - name: 'default'
+        slack_configs:
+          - channel: '#flowticket-alerts'
+            title: 'FlowTicket Alert'
+            text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
+      
+      - name: 'pagerduty-critical'
+        pagerduty_configs:
+          - service_key: 'YOUR_PAGERDUTY_SERVICE_KEY'  # CONFIGURE THIS
+            description: '{{ .CommonAnnotations.summary }}'
+            details:
+              firing: '{{ .Alerts.Firing | len }}'
+              resolved: '{{ .Alerts.Resolved | len }}'
+      
+      - name: 'slack-critical'
+        slack_configs:
+          - channel: '#flowticket-critical'
+            color: 'danger'
+            title: '🚨 CRITICAL: {{ .CommonLabels.alertname }}'
+            text: |
+              *Summary:* {{ .CommonAnnotations.summary }}
+              *Description:* {{ .CommonAnnotations.description }}
+              *Severity:* {{ .CommonLabels.severity }}
+              *Service:* {{ .CommonLabels.service }}
+            actions:
+              - type: button
+                text: 'View in Prometheus'
+                url: 'http://prometheus:9090/alerts'
+              - type: button
+                text: 'View in Grafana'
+                url: 'http://grafana:3000/alerting/list'
+      
+      - name: 'slack-warnings'
+        slack_configs:
+          - channel: '#flowticket-warnings'
+            color: 'warning'
+            title: '⚠️ WARNING: {{ .CommonLabels.alertname }}'
+            text: |
+              *Summary:* {{ .CommonAnnotations.summary }}
+              *Description:* {{ .CommonAnnotations.description }}
+      
+      - name: 'slack-business'
+        slack_configs:
+          - channel: '#flowticket-business-metrics'
+            color: 'good'
+            title: '📊 Business Metric Alert: {{ .CommonLabels.alertname }}'
+            text: '{{ .CommonAnnotations.description }}'
+      
+      - name: 'slack-infrastructure'
+        slack_configs:
+          - channel: '#flowticket-infrastructure'
+            color: 'warning'
+            title: '🗄️ Infrastructure Alert: {{ .CommonLabels.alertname }}'
+            text: '{{ .CommonAnnotations.description }}'
+      
+      - name: 'slack-security'
+        slack_configs:
+          - channel: '#flowticket-security'
+            color: 'danger'
+            title: '🔒 Security Alert: {{ .CommonLabels.alertname }}'
+            text: |
+              *IMMEDIATE ATTENTION REQUIRED*
+              {{ .CommonAnnotations.description }}
+    
+    # Inhibition rules (suppress alerts based on other alerts)
+    inhibit_rules:
+      # Inhibit warning if critical is firing for same service
+      - source_match:
+          severity: 'critical'
+        target_match:
+          severity: 'warning'
+        equal: ['alertname', 'service']
+      
+      # Inhibit all alerts if service is down
+      - source_match:
+          alertname: 'ServiceDown'
+        target_match_re:
+          alertname: '.*'
+        equal: ['service']
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: flowticket-monitoring
+  labels:
+    app: alertmanager
+    component: alerting
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.26.0
+          args:
+            - '--config.file=/etc/alertmanager/alertmanager.yml'
+            - '--storage.path=/alertmanager'
+            - '--cluster.advertise-address=0.0.0.0:9093'
+            - '--web.external-url=https://alertmanager.flowticket.yourdomain.com'
+          ports:
+            - name: web
+              containerPort: 9093
+            - name: cluster
+              containerPort: 9094
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+            - name: storage
+              mountPath: /alertmanager
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9093
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9093
+            initialDelaySeconds: 30
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+        - name: storage
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: flowticket-monitoring
+  labels:
+    app: alertmanager
+spec:
+  type: ClusterIP
+  ports:
+    - name: web
+      port: 9093
+      targetPort: 9093
+    - name: cluster
+      port: 9094
+      targetPort: 9094
+  selector:
+    app: alertmanager

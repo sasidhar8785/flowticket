@@ -1,0 +1,879 @@
+# FlowTicket backend - Docker Compose (DEVELOPMENT and ADVANCED layouts)
+#
+# This is NOT the normal way to run FlowTicket. To run it, use the repo-root docker-compose.yml via ./install.sh
+# (one app container instead of 30, built-in web server, generated secrets). Use this file for local development
+# infrastructure (postgres + redis below) or, with `--profile app`, to run one container per service.
+#
+# Quick start (infrastructure only; run the Node services on your machine with `npm run dev:all`):
+#   cp .env.example .env
+#   docker compose up -d --wait postgres redis        # same as: npm run compose:up
+#   npm ci && npm run migrate && npm run seed && npm run dev:all
+#
+# Everything in containers (gateway + 29 services, built from ./Dockerfile):
+#   docker compose --profile app up -d --build        # runs migrations first (one-shot "migrate" service)
+#   docker compose --profile app run --rm migrate node scripts/seed-data.js      # dev demo tenant + users (prints credentials)
+#   curl http://localhost:3080/health
+#
+# Optional profiles:   search (Meilisearch) | monitoring (Prometheus, Grafana, Loki, Jaeger, exporters) | tools (Adminer)
+#   docker compose --profile app --profile search --profile monitoring up -d
+#
+# All settings come from .env (see .env.example); every value below has a local-development default, so the
+# stack also starts without a .env file. Never expose these defaults beyond your machine: set POSTGRES_PASSWORD,
+# REDIS_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET (and NODE_ENV=production) first. Published ports are bound to
+# 127.0.0.1 only.
+#
+# Ports (must match shared/service-registry.cjs; `npm run check:config` verifies this):
+#   3080  api-gateway
+#   3001  auth-service
+#   3002  ticket-service
+#   3003  analytics-service
+#   3004  user-service
+#   3005  tenant-service
+#   3006  workflow-service
+#   3007  reports-service
+#   3008  knowledge-base-service
+#   3009  notification-service
+#   3010  files-service
+#   3011  configuration-service
+#   3012  cmdb-service
+#   3013  cloud-monitoring-service
+#   3014  api-security-service
+#   3015  docs-engine
+#   3016  sla-service
+#   3017  ai-assistant
+#   3018  integration-engine
+#   3019  search-service
+#   3020  board-service
+#   3021  websocket-service
+#   3030  sso-service
+#   3031  ai-enhanced-service
+#   3032  advanced-analytics-service
+#   3033  security-hardening-service
+#   3034  performance-optimization-service
+#   3040  intelligent-ops-center
+#   3041  zero-trust-gateway
+#   3042  agent-assignment-service
+#   3043  mcp-service (MCP server for AI assistants, reached through the gateway at /mcp)
+
+name: flowticket
+
+x-app-env: &app-env
+  NODE_ENV: ${NODE_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # Reach other services by compose service name (http://<service-name>:<port>)
+  SERVICE_DISCOVERY: dns
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: ${POSTGRES_DB:-flowticket}
+  DB_USER: ${POSTGRES_USER:-flowticket}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-flowticket123}
+  DB_SSL: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-flowticket_redis_2024}
+  REDIS_URL: redis://:${REDIS_PASSWORD:-flowticket_redis_2024}@redis:6379
+  MEILI_HOST: http://meilisearch:7700
+  MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-flowticket_meili_master_key_2024}
+  UPLOAD_DIR: /app/uploads
+  # Secrets: empty is fine for NODE_ENV=development (throw-away dev secret); required for production
+  JWT_SECRET: ${JWT_SECRET:-}
+  JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+  JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+  SESSION_SECRET: ${SESSION_SECRET:-}
+  SERVICE_KEY: ${SERVICE_KEY:-}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8080,http://localhost:3000}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:8080,http://localhost:3000}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+  # Optional integrations (empty = disabled)
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASS: ${SMTP_PASS:-}
+  SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+  INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+  INBOUND_EMAIL_DOMAIN: ${INBOUND_EMAIL_DOMAIN:-}
+  PUBLIC_API_URL: ${PUBLIC_API_URL:-}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  AI_ALLOW_SHARED_KEY: ${AI_ALLOW_SHARED_KEY:-}
+  AI_ALLOW_PRIVATE_HOSTS: ${AI_ALLOW_PRIVATE_HOSTS:-}
+  AI_DEFAULT_REQUESTS_PER_HOUR: ${AI_DEFAULT_REQUESTS_PER_HOUR:-}
+  AI_SHARED_MONTHLY_TOKEN_CAP: ${AI_SHARED_MONTHLY_TOKEN_CAP:-}
+  EMAIL_ALLOW_PRIVATE_HOSTS: ${EMAIL_ALLOW_PRIVATE_HOSTS:-}
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: flowticket-backend:local
+  restart: unless-stopped
+  profiles: ["app"]
+  networks: [flowticket-network]
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  # ---------------------------------------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    container_name: flowticket-postgres-dedicated
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-flowticket}
+      POSTGRES_USER: ${POSTGRES_USER:-flowticket}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowticket123}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # The schema is NOT created by docker-entrypoint-initdb.d. It is created by the migration runner
+      # (scripts/run-migrations.js reads ./database/migrations), which is idempotent and tracks what it applied.
+    networks: [flowticket-network]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: flowticket-redis-dedicated
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    networks: [flowticket-network]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-flowticket_redis_2024}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\" --maxmemory 256mb --maxmemory-policy allkeys-lru"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.4
+    container_name: flowticket-meilisearch
+    profiles: ["search"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7700:7700"
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-flowticket_meili_master_key_2024}
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_ENV: development
+      MEILI_DB_PATH: /meili_data
+    volumes:
+      - meilisearch_data:/meili_data
+    networks: [flowticket-network]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  adminer:
+    image: adminer:4.8.1
+    container_name: flowticket-adminer-dedicated
+    profiles: ["tools"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [flowticket-network]
+
+  # ---------------------------------------------------------------------------------------------------------
+  # One-shot migrations (profile "app"). Also the way to seed:  docker compose --profile app run --rm migrate node scripts/seed-data.js
+  # ---------------------------------------------------------------------------------------------------------
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: flowticket-backend:local
+    profiles: ["app"]
+    restart: "no"
+    command: ["node", "scripts/run-migrations.js"]
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [flowticket-network]
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Application services (profile "app")
+  # ---------------------------------------------------------------------------------------------------------
+  api-gateway:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "api-gateway-direct.js"]
+    environment:
+      <<: *app-env
+      PORT: "3080"
+      SERVICE_NAME: api-gateway
+      API_GATEWAY_PORT: "3080"
+    ports:
+      - "127.0.0.1:${API_GATEWAY_PORT:-3080}:3080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  auth-service:
+    <<: *app
+    command: ["node", "microservices/auth-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3001"
+      SERVICE_NAME: auth-service
+      AUTH_SERVICE_PORT: "3001"
+    ports:
+      - "127.0.0.1:${AUTH_SERVICE_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3001/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  ticket-service:
+    <<: *app
+    command: ["node", "microservices/ticket-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3002"
+      SERVICE_NAME: ticket-service
+      TICKET_SERVICE_PORT: "3002"
+    ports:
+      - "127.0.0.1:${TICKET_SERVICE_PORT:-3002}:3002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3002/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  analytics-service:
+    <<: *app
+    command: ["node", "microservices/analytics-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3003"
+      SERVICE_NAME: analytics-service
+      ANALYTICS_SERVICE_PORT: "3003"
+    ports:
+      - "127.0.0.1:${ANALYTICS_SERVICE_PORT:-3003}:3003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3003/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  user-service:
+    <<: *app
+    command: ["node", "microservices/user-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3004"
+      SERVICE_NAME: user-service
+      USER_SERVICE_PORT: "3004"
+    ports:
+      - "127.0.0.1:${USER_SERVICE_PORT:-3004}:3004"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3004/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  tenant-service:
+    <<: *app
+    command: ["node", "microservices/tenant-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3005"
+      SERVICE_NAME: tenant-service
+      TENANT_SERVICE_PORT: "3005"
+    ports:
+      - "127.0.0.1:${TENANT_SERVICE_PORT:-3005}:3005"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3005/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  workflow-service:
+    <<: *app
+    command: ["node", "microservices/workflow-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3006"
+      SERVICE_NAME: workflow-service
+      WORKFLOW_SERVICE_PORT: "3006"
+    ports:
+      - "127.0.0.1:${WORKFLOW_SERVICE_PORT:-3006}:3006"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3006/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  reports-service:
+    <<: *app
+    command: ["node", "microservices/reports-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3007"
+      SERVICE_NAME: reports-service
+      REPORTS_SERVICE_PORT: "3007"
+    ports:
+      - "127.0.0.1:${REPORTS_SERVICE_PORT:-3007}:3007"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3007/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  knowledge-base-service:
+    <<: *app
+    command: ["node", "microservices/knowledge-base-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3008"
+      SERVICE_NAME: knowledge-base-service
+      KB_SERVICE_PORT: "3008"
+    ports:
+      - "127.0.0.1:${KB_SERVICE_PORT:-3008}:3008"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3008/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  notification-service:
+    <<: *app
+    command: ["node", "microservices/notification-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3009"
+      SERVICE_NAME: notification-service
+      NOTIFICATION_SERVICE_PORT: "3009"
+    ports:
+      - "127.0.0.1:${NOTIFICATION_SERVICE_PORT:-3009}:3009"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3009/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  files-service:
+    <<: *app
+    command: ["node", "microservices/files-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3010"
+      SERVICE_NAME: files-service
+      FILES_SERVICE_PORT: "3010"
+    ports:
+      - "127.0.0.1:${FILES_SERVICE_PORT:-3010}:3010"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3010/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    volumes:
+      - uploads_data:/app/uploads
+  configuration-service:
+    <<: *app
+    command: ["node", "microservices/configuration-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3011"
+      SERVICE_NAME: configuration-service
+    ports:
+      - "127.0.0.1:${CONFIGURATION_SERVICE_PORT:-3011}:3011"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3011/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  cmdb-service:
+    <<: *app
+    command: ["node", "microservices/cmdb-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3012"
+      SERVICE_NAME: cmdb-service
+    ports:
+      - "127.0.0.1:${CMDB_SERVICE_PORT:-3012}:3012"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3012/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  cloud-monitoring-service:
+    <<: *app
+    command: ["node", "microservices/cloud-monitoring-service/server.cjs"]
+    environment:
+      <<: *app-env
+      PORT: "3013"
+      SERVICE_NAME: cloud-monitoring-service
+    ports:
+      - "127.0.0.1:${CLOUD_MONITORING_SERVICE_PORT:-3013}:3013"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3013/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  api-security-service:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "microservices/api-security/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3014"
+      SERVICE_NAME: api-security-service
+    ports:
+      - "127.0.0.1:${API_SECURITY_SERVICE_PORT:-3014}:3014"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3014/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  docs-engine:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "microservices/docs-engine/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3015"
+      SERVICE_NAME: docs-engine
+    ports:
+      - "127.0.0.1:${DOCS_ENGINE_PORT:-3015}:3015"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3015/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  sla-service:
+    <<: *app
+    command: ["node", "microservices/sla-service/server.cjs"]
+    environment:
+      <<: *app-env
+      PORT: "3016"
+      SERVICE_NAME: sla-service
+    ports:
+      - "127.0.0.1:${SLA_SERVICE_PORT:-3016}:3016"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3016/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  ai-assistant:
+    <<: *app
+    command: ["node", "--max-old-space-size=768", "microservices/ai-assistant/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3017"
+      SERVICE_NAME: ai-assistant
+    ports:
+      - "127.0.0.1:${AI_ASSISTANT_PORT:-3017}:3017"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3017/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  integration-engine:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "microservices/integration-engine/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3018"
+      SERVICE_NAME: integration-engine
+    ports:
+      - "127.0.0.1:${INTEGRATION_ENGINE_PORT:-3018}:3018"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3018/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  search-service:
+    <<: *app
+    command: ["node", "microservices/search-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3019"
+      SERVICE_NAME: search-service
+    ports:
+      - "127.0.0.1:${SEARCH_SERVICE_PORT:-3019}:3019"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3019/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  board-service:
+    <<: *app
+    command: ["node", "microservices/board-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3020"
+      SERVICE_NAME: board-service
+    ports:
+      - "127.0.0.1:${BOARD_SERVICE_PORT:-3020}:3020"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3020/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  websocket-service:
+    <<: *app
+    command: ["node", "microservices/websocket-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3021"
+      SERVICE_NAME: websocket-service
+      WEBSOCKET_PORT: "3021"
+    ports:
+      - "127.0.0.1:${WEBSOCKET_PORT:-3021}:3021"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3021/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  sso-service:
+    <<: *app
+    command: ["node", "microservices/sso-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3030"
+      SERVICE_NAME: sso-service
+      SSO_SERVICE_PORT: "3030"
+    ports:
+      - "127.0.0.1:${SSO_SERVICE_PORT:-3030}:3030"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3030/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  ai-enhanced-service:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "microservices/ai-enhanced-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3031"
+      SERVICE_NAME: ai-enhanced-service
+      AI_SERVICE_PORT: "3031"
+    ports:
+      - "127.0.0.1:${AI_SERVICE_PORT:-3031}:3031"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3031/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  advanced-analytics-service:
+    <<: *app
+    command: ["node", "--max-old-space-size=768", "microservices/advanced-analytics-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3032"
+      SERVICE_NAME: advanced-analytics-service
+      ADVANCED_ANALYTICS_PORT: "3032"
+    ports:
+      - "127.0.0.1:${ADVANCED_ANALYTICS_PORT:-3032}:3032"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3032/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  security-hardening-service:
+    <<: *app
+    command: ["node", "microservices/security-hardening-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3033"
+      SERVICE_NAME: security-hardening-service
+      SECURITY_SERVICE_PORT: "3033"
+    ports:
+      - "127.0.0.1:${SECURITY_SERVICE_PORT:-3033}:3033"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3033/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  performance-optimization-service:
+    <<: *app
+    command: ["node", "--max-old-space-size=1024", "microservices/performance-optimization-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3034"
+      SERVICE_NAME: performance-optimization-service
+      PERFORMANCE_SERVICE_PORT: "3034"
+    ports:
+      - "127.0.0.1:${PERFORMANCE_SERVICE_PORT:-3034}:3034"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3034/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  intelligent-ops-center:
+    <<: *app
+    command: ["node", "--max-old-space-size=512", "microservices/intelligent-ops-center/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3040"
+      SERVICE_NAME: intelligent-ops-center
+      IOC_PORT: "3040"
+    ports:
+      - "127.0.0.1:${IOC_PORT:-3040}:3040"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3040/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  zero-trust-gateway:
+    <<: *app
+    command: ["node", "microservices/zero-trust-gateway/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3041"
+      SERVICE_NAME: zero-trust-gateway
+      ZERO_TRUST_PORT: "3041"
+    ports:
+      - "127.0.0.1:${ZERO_TRUST_PORT:-3041}:3041"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3041/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  agent-assignment-service:
+    <<: *app
+    command: ["node", "microservices/agent-assignment-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3042"
+      SERVICE_NAME: agent-assignment-service
+    ports:
+      - "127.0.0.1:${AGENT_ASSIGNMENT_SERVICE_PORT:-3042}:3042"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3042/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+  mcp-service:
+    <<: *app
+    command: ["node", "microservices/mcp-service/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "3043"
+      SERVICE_NAME: mcp-service
+    ports:
+      - "127.0.0.1:${MCP_SERVICE_PORT:-3043}:3043"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3043/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  # ---------------------------------------------------------------------------------------------------------
+  # Monitoring stack (profile "monitoring"). Container names are referenced by monitoring/*.yml.
+  # ---------------------------------------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: flowticket-prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # The gateway's /metrics needs this Bearer token (same value as the gateway's METRICS_TOKEN in .env).
+      METRICS_TOKEN: ${METRICS_TOKEN-}
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    # Prometheus has no environment expansion in its config: the entrypoint writes the token to the file that
+    # monitoring/prometheus.yml (job flowticket-gateway) reads, then starts Prometheus with the usual flags.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        printf '%s' "$$METRICS_TOKEN" > /tmp/metrics_token &&
+        exec /bin/prometheus
+        --config.file=/etc/prometheus/prometheus.yml
+        --storage.tsdb.path=/prometheus
+        --storage.tsdb.retention.time=15d
+        --web.enable-lifecycle
+    networks: [flowticket-network]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: flowticket-alertmanager
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    networks: [flowticket-network]
+
+  grafana:
+    image: grafana/grafana:10.1.0
+    container_name: flowticket-grafana
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    depends_on:
+      - prometheus
+    networks: [flowticket-network]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: flowticket-loki
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - loki_data:/loki
+    command: -config.file=/etc/loki/local-config.yaml
+    networks: [flowticket-network]
+
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: flowticket-promtail
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - ./logs:/logs:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    networks: [flowticket-network]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.50
+    container_name: flowticket-jaeger
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16686:16686"  # UI
+      - "127.0.0.1:4317:4317"    # OTLP gRPC
+      - "127.0.0.1:4318:4318"    # OTLP HTTP
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks: [flowticket-network]
+
+  # Host metrics (node_cpu_*, node_memory_*, node_filesystem_*) for the HighCPUUsage / HighMemoryUsage / DiskSpaceLow alerts.
+  # Inside Docker Desktop / OrbStack these describe the Linux VM, on a Linux server the host itself.
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: flowticket-node-exporter
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - '--path.rootfs=/host'
+    pid: host
+    volumes:
+      - /:/host:ro
+    networks: [flowticket-network]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: flowticket-postgres-exporter
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9187:9187"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-flowticket}:${POSTGRES_PASSWORD:-flowticket123}@postgres:5432/${POSTGRES_DB:-flowticket}?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [flowticket-network]
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.55.0
+    container_name: flowticket-redis-exporter
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9121:9121"
+    environment:
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-flowticket_redis_2024}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: [flowticket-network]
+
+volumes:
+  postgres_data:
+  redis_data:
+  meilisearch_data:
+  uploads_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+
+networks:
+  flowticket-network:
+    driver: bridge

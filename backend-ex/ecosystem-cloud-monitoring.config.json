@@ -1,0 +1,22 @@
+{
+  "name": "cloud-monitoring-service",
+  "script": "./services/cloud-monitoring-service.cjs",
+  "instances": 1,
+  "exec_mode": "fork",
+  "env": {
+    "NODE_ENV": "production",
+    "CLOUD_MONITOR_PORT": "3013",
+    "DB_HOST": "localhost",
+    "DB_PORT": "5432",
+    "DB_NAME": "flowticket_dev",
+    "DB_USER": "postgres",
+    "DB_PASSWORD": "password"
+  },
+  "error_file": "./logs/cloud-monitoring-error.log",
+  "out_file": "./logs/cloud-monitoring-out.log",
+  "log_file": "./logs/cloud-monitoring-combined.log",
+  "time": true,
+  "restart_delay": 5000,
+  "max_restarts": 10,
+  "min_uptime": "10s"
+}

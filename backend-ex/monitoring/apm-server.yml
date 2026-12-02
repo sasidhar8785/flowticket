@@ -1,0 +1,25 @@
+apm-server:
+  host: "0.0.0.0:8200"
+  secret_token: "${APM_SECRET_TOKEN}"
+  rum:
+    enabled: true
+    allow_origins: ["*"]
+  kibana:
+    enabled: true
+    host: "http://kibana:5601"
+    username: "elastic"
+    password: "${ELASTIC_PASSWORD}"
+
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.template.settings:
+  index.number_of_shards: 1
+  index.codec: best_compression
+  
+setup.kibana:
+  host: "http://kibana:5601"
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"

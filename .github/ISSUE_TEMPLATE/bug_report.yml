@@ -1,0 +1,48 @@
+name: Bug report
+description: Something is not working as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For security problems, do not open an issue; see SECURITY.md.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Frontend
+        - Backend service / API
+        - Database / migrations
+        - Docker / Kubernetes deployment
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Node.js version, browser, how you run the stack (docker compose, PM2, k8s), commit SHA.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: Remove any secrets or personal data before pasting.
+      render: shell

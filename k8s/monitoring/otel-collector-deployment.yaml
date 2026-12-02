@@ -1,0 +1,288 @@
+---
+# OpenTelemetry Collector
+# Unified telemetry data collection (metrics, traces, logs)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: flowticket-monitoring
+data:
+  otel-collector-config.yaml: |
+    receivers:
+      # Receive data from OpenTelemetry SDKs
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+      
+      # Prometheus receiver (scrape metrics)
+      prometheus:
+        config:
+          scrape_configs:
+            - job_name: 'otel-collector'
+              scrape_interval: 10s
+              static_configs:
+                - targets: ['localhost:8888']
+      
+      # Jaeger receiver (for legacy tracing)
+      jaeger:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:14250
+          thrift_http:
+            endpoint: 0.0.0.0:14268
+          thrift_compact:
+            endpoint: 0.0.0.0:6831
+          thrift_binary:
+            endpoint: 0.0.0.0:6832
+      
+      # Zipkin receiver (for legacy tracing)
+      zipkin:
+        endpoint: 0.0.0.0:9411
+    
+    processors:
+      # Batch telemetry data for efficiency
+      batch:
+        timeout: 10s
+        send_batch_size: 1024
+      
+      # Add resource attributes
+      resource:
+        attributes:
+          - key: service.namespace
+            value: flowticket
+            action: insert
+          - key: deployment.environment
+            value: production
+            action: insert
+      
+      # Memory limiter to prevent OOM
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 512
+        spike_limit_mib: 128
+      
+      # Sample traces (keep 10% for high volume)
+      probabilistic_sampler:
+        sampling_percentage: 10.0
+      
+      # Filter out health check traces
+      filter:
+        traces:
+          span:
+            - 'attributes["http.target"] == "/health"'
+            - 'attributes["http.target"] == "/healthz"'
+            - 'attributes["http.target"] == "/-/ready"'
+    
+    exporters:
+      # Export metrics to Prometheus
+      prometheus:
+        endpoint: "0.0.0.0:8889"
+        namespace: flowticket
+        const_labels:
+          cluster: production
+      
+      # Export traces to Tempo
+      otlp/tempo:
+        endpoint: tempo:4317
+        tls:
+          insecure: true
+      
+      # Export logs to Loki
+      loki:
+        endpoint: http://loki:3100/loki/api/v1/push
+        labels:
+          resource:
+            service.name: "service_name"
+            service.namespace: "service_namespace"
+          attributes:
+            severity: "severity"
+            http.status_code: "http_status_code"
+      
+      # Export to logging for debugging
+      logging:
+        loglevel: info
+        sampling_initial: 5
+        sampling_thereafter: 200
+    
+    extensions:
+      # Health check extension
+      health_check:
+        endpoint: 0.0.0.0:13133
+      
+      # pprof for profiling
+      pprof:
+        endpoint: 0.0.0.0:1777
+      
+      # zpages for debugging
+      zpages:
+        endpoint: 0.0.0.0:55679
+    
+    service:
+      extensions: [health_check, pprof, zpages]
+      pipelines:
+        # Traces pipeline
+        traces:
+          receivers: [otlp, jaeger, zipkin]
+          processors: [memory_limiter, filter, probabilistic_sampler, batch, resource]
+          exporters: [otlp/tempo, logging]
+        
+        # Metrics pipeline
+        metrics:
+          receivers: [otlp, prometheus]
+          processors: [memory_limiter, batch, resource]
+          exporters: [prometheus, logging]
+        
+        # Logs pipeline
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch, resource]
+          exporters: [loki, logging]
+      
+      telemetry:
+        logs:
+          level: info
+        metrics:
+          level: detailed
+          address: 0.0.0.0:8888
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: flowticket-monitoring
+  labels:
+    app: otel-collector
+    component: telemetry
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8888"
+    spec:
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.88.0
+          args:
+            - --config=/conf/otel-collector-config.yaml
+          ports:
+            # OTLP receivers
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            # Jaeger receivers
+            - name: jaeger-grpc
+              containerPort: 14250
+              protocol: TCP
+            - name: jaeger-thrift
+              containerPort: 14268
+              protocol: TCP
+            - name: jaeger-compact
+              containerPort: 6831
+              protocol: UDP
+            - name: jaeger-binary
+              containerPort: 6832
+              protocol: UDP
+            # Zipkin receiver
+            - name: zipkin
+              containerPort: 9411
+              protocol: TCP
+            # Prometheus exporter
+            - name: prometheus
+              containerPort: 8889
+              protocol: TCP
+            # Internal metrics
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+            # Health check
+            - name: health
+              containerPort: 13133
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          volumeMounts:
+            - name: config
+              mountPath: /conf
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+            initialDelaySeconds: 30
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: flowticket-monitoring
+  labels:
+    app: otel-collector
+spec:
+  type: ClusterIP
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+    - name: jaeger-grpc
+      port: 14250
+      targetPort: 14250
+      protocol: TCP
+    - name: jaeger-thrift
+      port: 14268
+      targetPort: 14268
+      protocol: TCP
+    - name: jaeger-compact
+      port: 6831
+      targetPort: 6831
+      protocol: UDP
+    - name: jaeger-binary
+      port: 6832
+      targetPort: 6832
+      protocol: UDP
+    - name: zipkin
+      port: 9411
+      targetPort: 9411
+      protocol: TCP
+    - name: prometheus
+      port: 8889
+      targetPort: 8889
+      protocol: TCP
+    - name: metrics
+      port: 8888
+      targetPort: 8888
+      protocol: TCP
+  selector:
+    app: otel-collector

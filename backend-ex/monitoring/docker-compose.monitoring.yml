@@ -1,0 +1,169 @@
+# FlowTicket monitoring stack for services that run DIRECTLY ON THE HOST (npm run dev:all, PM2, systemd).
+# Prometheus reaches them through host.docker.internal (Docker Desktop / OrbStack; on Linux the extra_hosts entry below
+# maps it to the host gateway). For the all-in-one container install use the `monitoring` profile of backend-ex/docker-compose.yml.
+#
+#   cd backend-ex/monitoring
+#   METRICS_TOKEN=<the gateway's METRICS_TOKEN> docker compose -f docker-compose.monitoring.yml up -d
+#
+# Versions are pinned to the same ones as the `monitoring` profile of backend-ex/docker-compose.yml.
+# Optional variables: GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD, and for the exporters
+# DB_HOST_PORT (default 5432) / DB_USER / DB_PASSWORD / DB_NAME, REDIS_HOST_PORT (default 6379) / REDIS_PASSWORD.
+services:
+  # Prometheus - Metrics collection
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: flowticket-prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # The gateway's /metrics needs this Bearer token (same value as METRICS_TOKEN in backend-ex/.env).
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    # The entrypoint writes the token to the file prometheus.yml (job flowticket-gateway) reads, then starts Prometheus.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        printf '%s' "$$METRICS_TOKEN" > /tmp/metrics_token &&
+        exec /bin/prometheus
+        --config.file=/etc/prometheus/prometheus.yml
+        --storage.tsdb.path=/prometheus
+        --storage.tsdb.retention.time=15d
+        --web.enable-lifecycle
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # Grafana - Visualization dashboards (datasources and the 6 dashboards are provisioned from files)
+  grafana:
+    image: grafana/grafana:10.1.0
+    container_name: flowticket-grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - grafana-data:/var/lib/grafana
+    restart: unless-stopped
+    networks:
+      - monitoring
+    depends_on:
+      - prometheus
+
+  # Alertmanager - Alert routing and management (ships with no destination, see alertmanager/alertmanager.yml)
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: flowticket-alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # Host metrics (node_cpu_*, node_memory_*, node_filesystem_*) for the HighCPUUsage / HighMemoryUsage / DiskSpaceLow alerts.
+  # Inside Docker Desktop / OrbStack these describe the Linux VM, on a Linux server the host itself.
+  node-exporter:
+    image: prom/node-exporter:v1.7.0
+    container_name: flowticket-node-exporter
+    command:
+      - '--path.rootfs=/host'
+    pid: host
+    volumes:
+      - /:/host:ro
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # PostgreSQL and Redis exporters (PostgreSQLDown, RedisDown ... alerts). They reach the host's database and cache.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: flowticket-postgres-exporter
+    ports:
+      - "127.0.0.1:9187:9187"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${DB_USER:-flowticket}:${DB_PASSWORD:-flowticket123}@host.docker.internal:${DB_HOST_PORT:-5432}/${DB_NAME:-flowticket}?sslmode=disable"
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.55.0
+    container_name: flowticket-redis-exporter
+    ports:
+      - "127.0.0.1:9121:9121"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      REDIS_ADDR: "host.docker.internal:${REDIS_HOST_PORT:-6379}"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # Jaeger - Distributed tracing
+  jaeger:
+    image: jaegertracing/all-in-one:1.50
+    container_name: flowticket-jaeger
+    ports:
+      - "127.0.0.1:16686:16686"  # UI
+      - "127.0.0.1:4317:4317"    # OTLP gRPC
+      - "127.0.0.1:4318:4318"    # OTLP HTTP
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # Loki - Log aggregation
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: flowticket-loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/loki-config.yml
+    restart: unless-stopped
+    networks:
+      - monitoring
+
+  # Promtail - Log shipper for Loki (reads backend-ex/logs, the PM2 log folder)
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: flowticket-promtail
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - ../logs:/logs:ro
+    command: -config.file=/etc/promtail/config.yml
+    restart: unless-stopped
+    networks:
+      - monitoring
+    depends_on:
+      - loki
+
+volumes:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:
+  loki-data:
+
+networks:
+  monitoring:
+    driver: bridge

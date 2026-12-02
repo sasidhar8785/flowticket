@@ -1,0 +1,8 @@
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:1.25;font-weight:600;">{{heading}}</h1>
+<p style="margin:0 0 12px 0;">Hi {{recipient.name}},</p>
+<p style="margin:0 0 12px 0;">{{intro}}</p>
+{{> ticketSummary}}
+{{#if requester_name}}<p style="margin:0 0 12px 0;color:#3a3a3c;">Requested by {{requester_name}}.</p>{{/if}}
+{{#if description}}<p style="margin:0 0 12px 0;color:#3a3a3c;white-space:pre-wrap;">{{description}}</p>{{/if}}
+{{#if cta}}{{> button}}{{/if}}
+{{#if reply_hint}}<p style="margin:16px 0 0 0;font-size:14px;color:#6e6e73;">{{reply_hint}}</p>{{/if}}

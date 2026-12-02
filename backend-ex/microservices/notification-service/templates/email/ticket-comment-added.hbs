@@ -1,0 +1,10 @@
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:1.25;font-weight:600;">{{heading}}</h1>
+<p style="margin:0 0 12px 0;">Hi {{recipient.name}},</p>
+<p style="margin:0 0 12px 0;">{{intro}}</p>
+{{> ticketSummary}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 12px 0;"><tr>
+<td style="width:3px;background-color:#c7c7cc;"></td>
+<td style="padding:4px 0 4px 16px;font-size:15px;line-height:1.5;color:#1d1d1f;white-space:pre-wrap;">{{comment.body}}</td>
+</tr></table>
+{{#if cta}}{{> button}}{{/if}}
+{{#if reply_hint}}<p style="margin:16px 0 0 0;font-size:14px;color:#6e6e73;">{{reply_hint}}</p>{{/if}}

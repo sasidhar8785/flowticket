@@ -1,0 +1,15 @@
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:1.25;font-weight:600;">{{heading}}</h1>
+<p style="margin:0 0 12px 0;">Hi {{recipient.name}},</p>
+<p style="margin:0 0 12px 0;">{{intro}}</p>
+{{> ticketSummary}}
+{{#if note}}<p style="margin:0 0 12px 0;color:#3a3a3c;white-space:pre-wrap;">{{note}}</p>{{/if}}
+{{#if csat}}
+<p style="margin:20px 0 8px 0;font-weight:600;">How did we do?</p>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="padding:0 8px 8px 0;"><a href="{{csat.good}}" style="display:inline-block;padding:12px 20px;border:1px solid #c7c7cc;border-radius:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:20px;color:#1d1d1f;text-decoration:none;">Good</a></td>
+<td style="padding:0 8px 8px 0;"><a href="{{csat.neutral}}" style="display:inline-block;padding:12px 20px;border:1px solid #c7c7cc;border-radius:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:20px;color:#1d1d1f;text-decoration:none;">Okay</a></td>
+<td style="padding:0 0 8px 0;"><a href="{{csat.bad}}" style="display:inline-block;padding:12px 20px;border:1px solid #c7c7cc;border-radius:10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:600;line-height:20px;color:#1d1d1f;text-decoration:none;">Bad</a></td>
+</tr></table>
+{{/if}}
+{{#if cta}}{{> button}}{{/if}}
+{{#if reply_hint}}<p style="margin:16px 0 0 0;font-size:14px;color:#6e6e73;">{{reply_hint}}</p>{{/if}}

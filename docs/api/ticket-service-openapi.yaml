@@ -1,0 +1,316 @@
+openapi: "3.0.3"
+info:
+  title: "FlowTicket Ticket Service API"
+  description: "Core ticket management including CRUD operations, assignments, and status tracking"
+  version: "1.0.0"
+  contact:
+    name: "FlowTicket API Support"
+    email: "api@flowticket.com"
+    url: "https://docs.flowticket.com"
+  license:
+    name: "MIT"
+    url: "https://opensource.org/licenses/MIT"
+servers:
+  - 
+    url: "http://localhost:3002"
+    description: "Development server"
+  - 
+    url: "http://localhost:3080/api"
+    description: "Development (via API Gateway)"
+  - 
+    url: "https://api.flowticket.com"
+    description: "Production server"
+  - 
+    url: "https://staging-api.flowticket.com"
+    description: "Staging server"
+tags:
+  - 
+    name: "Tickets"
+  - 
+    name: "Comments"
+  - 
+    name: "Attachments"
+paths:
+  /health:
+    get:
+      summary: "Health check"
+      description: "Check if the service is running and healthy"
+      tags:
+        - Health
+      security:
+      responses:
+        200:
+          description: "Service is healthy"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  status:
+                    type: "string"
+                    example: "ok"
+                  service:
+                    type: "string"
+                    example: "Ticket Service"
+                  timestamp:
+                    type: "string"
+                    format: "date-time"
+  /api/tickets:
+    get:
+      summary: "List tickets"
+      description: "Get paginated list of tickets with optional filters"
+      tags:
+        - Tickets
+      parameters:
+        - 
+          name: "page"
+          in: "query"
+          schema:
+            type: "integer"
+            default: 1
+          description: "Page number"
+        - 
+          name: "limit"
+          in: "query"
+          schema:
+            type: "integer"
+            default: 20
+            maximum: 100
+          description: "Items per page"
+        - 
+          name: "status"
+          in: "query"
+          schema:
+            type: "string"
+            enum:
+              - open
+              - in-progress
+              - pending
+              - resolved
+              - closed
+          description: "Filter by status"
+        - 
+          name: "priority"
+          in: "query"
+          schema:
+            type: "string"
+            enum:
+              - low
+              - medium
+              - high
+              - urgent
+          description: "Filter by priority"
+        - 
+          name: "search"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Full-text search query"
+      responses:
+        200:
+          description: "List of tickets"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  tickets:
+                    type: "array"
+                    items:
+                      $ref: "#/components/schemas/Ticket"
+                  pagination:
+                    type: "object"
+                    properties:
+                      page:
+                        type: "integer"
+                      limit:
+                        type: "integer"
+                      total:
+                        type: "integer"
+                      totalPages:
+                        type: "integer"
+    post:
+      summary: "Create ticket"
+      description: "Create a new support ticket"
+      tags:
+        - Tickets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TicketCreate"
+      responses:
+        201:
+          description: "Ticket created successfully"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ticket"
+        422:
+          $ref: "#/components/responses/ValidationError"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "JWT token obtained from /api/auth/login"
+    tenantId:
+      type: "apiKey"
+      in: "header"
+      name: "x-tenant-id"
+      description: "Tenant identifier for multi-tenant isolation"
+  schemas:
+    Ticket:
+      type: "object"
+      properties:
+        id:
+          type: "integer"
+          example: 123
+        title:
+          type: "string"
+          example: "Login page not loading"
+        description:
+          type: "string"
+          example: "When I try to access the login page..."
+        status:
+          type: "string"
+          enum:
+            - open
+            - in-progress
+            - pending
+            - resolved
+            - closed
+        priority:
+          type: "string"
+          enum:
+            - low
+            - medium
+            - high
+            - urgent
+        category:
+          type: "string"
+          example: "technical-issue"
+        assigneeId:
+          type: "integer"
+          nullable: true
+        creatorId:
+          type: "integer"
+        tenantId:
+          type: "string"
+        createdAt:
+          type: "string"
+          format: "date-time"
+        updatedAt:
+          type: "string"
+          format: "date-time"
+    TicketCreate:
+      type: "object"
+      required:
+        - title
+        - description
+      properties:
+        title:
+          type: "string"
+          minLength: 3
+          maxLength: 200
+        description:
+          type: "string"
+          minLength: 10
+        priority:
+          type: "string"
+          enum:
+            - low
+            - medium
+            - high
+            - urgent
+          default: "medium"
+        category:
+          type: "string"
+        tags:
+          type: "array"
+          items:
+            type: "string"
+  responses:
+    UnauthorizedError:
+      description: "Authentication token is missing or invalid"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Unauthorized"
+              message:
+                type: "string"
+                example: "Invalid or expired token"
+    ForbiddenError:
+      description: "User does not have permission to access this resource"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Forbidden"
+              message:
+                type: "string"
+                example: "Insufficient permissions"
+    NotFoundError:
+      description: "The requested resource was not found"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Not Found"
+              message:
+                type: "string"
+                example: "Resource not found"
+    ValidationError:
+      description: "Request validation failed"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Validation Error"
+              message:
+                type: "string"
+                example: "Invalid request data"
+              details:
+                type: "array"
+                items:
+                  type: "object"
+                  properties:
+                    field:
+                      type: "string"
+                    message:
+                      type: "string"
+    RateLimitError:
+      description: "Rate limit exceeded"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Rate Limit Exceeded"
+              message:
+                type: "string"
+                example: "Too many requests"
+              retryAfter:
+                type: "integer"
+                example: 60
+security:
+  - 
+    bearerAuth:
+    tenantId:

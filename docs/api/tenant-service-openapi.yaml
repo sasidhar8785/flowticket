@@ -1,0 +1,150 @@
+openapi: "3.0.3"
+info:
+  title: "FlowTicket Tenant Service API"
+  description: "Multi-tenant organization management and isolation"
+  version: "1.0.0"
+  contact:
+    name: "FlowTicket API Support"
+    email: "api@flowticket.com"
+    url: "https://docs.flowticket.com"
+  license:
+    name: "MIT"
+    url: "https://opensource.org/licenses/MIT"
+servers:
+  - 
+    url: "http://localhost:3005"
+    description: "Development server"
+  - 
+    url: "http://localhost:3080/api"
+    description: "Development (via API Gateway)"
+  - 
+    url: "https://api.flowticket.com"
+    description: "Production server"
+  - 
+    url: "https://staging-api.flowticket.com"
+    description: "Staging server"
+tags:
+  - 
+    name: "Tenants"
+  - 
+    name: "Organizations"
+paths:
+  /health:
+    get:
+      summary: "Health check"
+      description: "Check if the service is running and healthy"
+      tags:
+        - Health
+      security:
+      responses:
+        200:
+          description: "Service is healthy"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  status:
+                    type: "string"
+                    example: "ok"
+                  service:
+                    type: "string"
+                    example: "Tenant Service"
+                  timestamp:
+                    type: "string"
+                    format: "date-time"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+      description: "JWT token obtained from /api/auth/login"
+    tenantId:
+      type: "apiKey"
+      in: "header"
+      name: "x-tenant-id"
+      description: "Tenant identifier for multi-tenant isolation"
+  schemas:
+  responses:
+    UnauthorizedError:
+      description: "Authentication token is missing or invalid"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Unauthorized"
+              message:
+                type: "string"
+                example: "Invalid or expired token"
+    ForbiddenError:
+      description: "User does not have permission to access this resource"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Forbidden"
+              message:
+                type: "string"
+                example: "Insufficient permissions"
+    NotFoundError:
+      description: "The requested resource was not found"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Not Found"
+              message:
+                type: "string"
+                example: "Resource not found"
+    ValidationError:
+      description: "Request validation failed"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Validation Error"
+              message:
+                type: "string"
+                example: "Invalid request data"
+              details:
+                type: "array"
+                items:
+                  type: "object"
+                  properties:
+                    field:
+                      type: "string"
+                    message:
+                      type: "string"
+    RateLimitError:
+      description: "Rate limit exceeded"
+      content:
+        application/json:
+          schema:
+            type: "object"
+            properties:
+              error:
+                type: "string"
+                example: "Rate Limit Exceeded"
+              message:
+                type: "string"
+                example: "Too many requests"
+              retryAfter:
+                type: "integer"
+                example: 60
+security:
+  - 
+    bearerAuth:
+    tenantId:

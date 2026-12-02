@@ -1,0 +1,585 @@
+{
+  "version": "1.0.0",
+  "description": "FlowTicket Service Dependency Map for Impact Analysis",
+  "lastUpdated": "2026-01-04",
+  "services": {
+    "frontend": {
+      "name": "Frontend (React UI)",
+      "port": 8080,
+      "type": "ui",
+      "dependencies": ["api-gateway"],
+      "description": "React 18 + TypeScript frontend application"
+    },
+    "api-gateway": {
+      "name": "API Gateway",
+      "port": 3080,
+      "type": "gateway",
+      "dependencies": [
+        "auth-service",
+        "ticket-service",
+        "analytics-service",
+        "user-service",
+        "tenant-service",
+        "workflow-service",
+        "reports-service",
+        "knowledge-base-service",
+        "notification-service",
+        "files-service",
+        "configuration-service",
+        "cmdb-service",
+        "sla-service",
+        "ai-assistant",
+        "search-service",
+        "board-service",
+        "websocket-service",
+        "sso-service",
+        "ai-enhanced-service",
+        "advanced-analytics-service",
+        "security-hardening-service",
+        "performance-optimization-service",
+        "intelligent-ops-center",
+        "zero-trust-gateway",
+        "agent-assignment-service"
+      ],
+      "description": "Central routing, auth validation, rate limiting"
+    },
+    "auth-service": {
+      "name": "Auth Service",
+      "port": 3001,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "JWT tokens, refresh rotation, authentication"
+    },
+    "ticket-service": {
+      "name": "Ticket Service",
+      "port": 3002,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "search-service", "notification-service", "sla-service", "workflow-service"],
+      "description": "Ticket CRUD operations"
+    },
+    "analytics-service": {
+      "name": "Analytics Service",
+      "port": 3003,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Dashboard metrics with RBAC"
+    },
+    "user-service": {
+      "name": "User Service",
+      "port": 3004,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "auth-service"],
+      "description": "User CRUD with strict RBAC"
+    },
+    "tenant-service": {
+      "name": "Tenant Service",
+      "port": 3005,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Multi-tenant isolation"
+    },
+    "workflow-service": {
+      "name": "Workflow Service",
+      "port": 3006,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "notification-service"],
+      "description": "Automation engine"
+    },
+    "reports-service": {
+      "name": "Reports Service",
+      "port": 3007,
+      "type": "core",
+      "dependencies": ["postgresql", "analytics-service"],
+      "description": "Advanced reporting"
+    },
+    "knowledge-base-service": {
+      "name": "Knowledge Base Service",
+      "port": 3008,
+      "type": "core",
+      "dependencies": ["postgresql", "search-service"],
+      "description": "KB articles management"
+    },
+    "notification-service": {
+      "name": "Notification Service",
+      "port": 3009,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Email, Slack, Teams, SMS notifications"
+    },
+    "files-service": {
+      "name": "Files Service",
+      "port": 3010,
+      "type": "core",
+      "dependencies": ["postgresql"],
+      "description": "File uploads (10MB limit)"
+    },
+    "configuration-service": {
+      "name": "Configuration Service",
+      "port": 3011,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "System configuration"
+    },
+    "cmdb-service": {
+      "name": "CMDB Service",
+      "port": 3012,
+      "type": "core",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Config items with RBAC"
+    },
+    "cloud-monitoring-service": {
+      "name": "Cloud Monitoring Service",
+      "port": 3013,
+      "type": "infrastructure",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Infrastructure monitoring"
+    },
+    "api-security-service": {
+      "name": "API Security Service",
+      "port": 3014,
+      "type": "security",
+      "dependencies": ["redis"],
+      "description": "OAuth, rate limiting"
+    },
+    "docs-engine": {
+      "name": "Docs Engine",
+      "port": 3015,
+      "type": "utility",
+      "dependencies": [],
+      "description": "API documentation"
+    },
+    "sla-service": {
+      "name": "SLA Service",
+      "port": 3016,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "notification-service"],
+      "description": "SLA policies, breach tracking"
+    },
+    "ai-assistant": {
+      "name": "AI Assistant",
+      "port": 3017,
+      "type": "ai",
+      "dependencies": ["postgresql", "knowledge-base-service"],
+      "description": "Chatbot features"
+    },
+    "integration-engine": {
+      "name": "Integration Engine",
+      "port": 3018,
+      "type": "integration",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Third-party webhooks"
+    },
+    "search-service": {
+      "name": "Search Service",
+      "port": 3019,
+      "type": "core",
+      "dependencies": ["meilisearch"],
+      "description": "MeiliSearch integration"
+    },
+    "board-service": {
+      "name": "Board Service",
+      "port": 3020,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "ticket-service"],
+      "description": "Kanban board management"
+    },
+    "websocket-service": {
+      "name": "WebSocket Service",
+      "port": 3021,
+      "type": "realtime",
+      "dependencies": ["redis"],
+      "description": "Real-time WebSocket events"
+    },
+    "sso-service": {
+      "name": "SSO Service",
+      "port": 3030,
+      "type": "security",
+      "dependencies": ["postgresql", "auth-service"],
+      "description": "Google OAuth, SAML"
+    },
+    "ai-enhanced-service": {
+      "name": "AI Enhanced Service",
+      "port": 3031,
+      "type": "ai",
+      "dependencies": ["postgresql", "ticket-service"],
+      "description": "AI-powered routing"
+    },
+    "advanced-analytics-service": {
+      "name": "Advanced Analytics Service",
+      "port": 3032,
+      "type": "ai",
+      "dependencies": ["postgresql", "analytics-service"],
+      "description": "ML insights"
+    },
+    "security-hardening-service": {
+      "name": "Security Hardening Service",
+      "port": 3033,
+      "type": "security",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Security scans"
+    },
+    "performance-optimization-service": {
+      "name": "Performance Optimization Service",
+      "port": 3034,
+      "type": "infrastructure",
+      "dependencies": ["postgresql", "redis"],
+      "description": "Performance monitoring"
+    },
+    "intelligent-ops-center": {
+      "name": "Intelligent Ops Center",
+      "port": 3040,
+      "type": "enterprise",
+      "dependencies": ["postgresql", "redis", "analytics-service"],
+      "description": "Operations health, anomaly detection"
+    },
+    "zero-trust-gateway": {
+      "name": "Zero Trust Gateway",
+      "port": 3041,
+      "type": "security",
+      "dependencies": ["postgresql", "redis", "auth-service"],
+      "description": "Security assessment, device tracking"
+    },
+    "agent-assignment-service": {
+      "name": "Agent Assignment Service",
+      "port": 3042,
+      "type": "core",
+      "dependencies": ["postgresql", "redis", "user-service"],
+      "description": "Zone/region/device assignments"
+    },
+    "postgresql": {
+      "name": "PostgreSQL",
+      "port": 5434,
+      "type": "database",
+      "dependencies": [],
+      "description": "Primary database"
+    },
+    "redis": {
+      "name": "Redis",
+      "port": 6380,
+      "type": "cache",
+      "dependencies": [],
+      "description": "Caching and session storage"
+    },
+    "meilisearch": {
+      "name": "MeiliSearch",
+      "port": 7700,
+      "type": "search",
+      "dependencies": [],
+      "description": "Full-text search engine"
+    }
+  },
+  "frontendPages": {
+    "dashboard": {
+      "name": "Dashboard",
+      "route": "/dashboard",
+      "description": "Main dashboard with KPIs and charts",
+      "apis": [
+        { "endpoint": "/api/dashboard/stats", "service": "analytics-service", "method": "GET" },
+        { "endpoint": "/api/tickets/recent", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/analytics/trends", "service": "analytics-service", "method": "GET" },
+        { "endpoint": "/api/sla/breaches", "service": "sla-service", "method": "GET" }
+      ]
+    },
+    "tickets-list": {
+      "name": "Tickets List",
+      "route": "/tickets",
+      "description": "Enterprise ticket management list",
+      "apis": [
+        { "endpoint": "/api/tickets", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/tickets/search", "service": "search-service", "method": "GET" },
+        { "endpoint": "/api/users", "service": "user-service", "method": "GET" },
+        { "endpoint": "/api/sla/policies", "service": "sla-service", "method": "GET" }
+      ]
+    },
+    "ticket-view": {
+      "name": "View Ticket",
+      "route": "/tickets/:id",
+      "description": "Single ticket view with details",
+      "apis": [
+        { "endpoint": "/api/tickets/:id", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/tickets/:id/comments", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/tickets/:id/attachments", "service": "files-service", "method": "GET" },
+        { "endpoint": "/api/tickets/:id/history", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/sla/:ticketId/status", "service": "sla-service", "method": "GET" }
+      ]
+    },
+    "ticket-create": {
+      "name": "Create Ticket",
+      "route": "/tickets/new",
+      "description": "New ticket creation form",
+      "apis": [
+        { "endpoint": "/api/tickets", "service": "ticket-service", "method": "POST" },
+        { "endpoint": "/api/users", "service": "user-service", "method": "GET" },
+        { "endpoint": "/api/custom-fields", "service": "configuration-service", "method": "GET" },
+        { "endpoint": "/api/ai/suggest-routing", "service": "ai-enhanced-service", "method": "POST" },
+        { "endpoint": "/api/files/upload", "service": "files-service", "method": "POST" }
+      ]
+    },
+    "ticket-edit": {
+      "name": "Edit Ticket",
+      "route": "/tickets/:id/edit",
+      "description": "Ticket editing form",
+      "apis": [
+        { "endpoint": "/api/tickets/:id", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/tickets/:id", "service": "ticket-service", "method": "PUT" },
+        { "endpoint": "/api/users", "service": "user-service", "method": "GET" },
+        { "endpoint": "/api/files/upload", "service": "files-service", "method": "POST" }
+      ]
+    },
+    "kanban": {
+      "name": "Kanban Board",
+      "route": "/kanban",
+      "description": "Visual kanban board for tickets",
+      "apis": [
+        { "endpoint": "/api/boards", "service": "board-service", "method": "GET" },
+        { "endpoint": "/api/boards/:id/columns", "service": "board-service", "method": "GET" },
+        { "endpoint": "/api/tickets/by-status", "service": "ticket-service", "method": "GET" },
+        { "endpoint": "/api/tickets/:id/status", "service": "ticket-service", "method": "PATCH" }
+      ]
+    },
+    "users": {
+      "name": "Users Management",
+      "route": "/users",
+      "description": "User management and RBAC",
+      "apis": [
+        { "endpoint": "/api/users", "service": "user-service", "method": "GET" },
+        { "endpoint": "/api/users", "service": "user-service", "method": "POST" },
+        { "endpoint": "/api/users/:id", "service": "user-service", "method": "PUT" },
+        { "endpoint": "/api/users/:id", "service": "user-service", "method": "DELETE" },
+        { "endpoint": "/api/roles", "service": "auth-service", "method": "GET" }
+      ]
+    },
+    "cmdb": {
+      "name": "CMDB",
+      "route": "/cmdb",
+      "description": "Configuration Management Database",
+      "apis": [
+        { "endpoint": "/api/cmdb/items", "service": "cmdb-service", "method": "GET" },
+        { "endpoint": "/api/cmdb/items", "service": "cmdb-service", "method": "POST" },
+        { "endpoint": "/api/cmdb/items/:id", "service": "cmdb-service", "method": "PUT" },
+        { "endpoint": "/api/cmdb/relationships", "service": "cmdb-service", "method": "GET" },
+        { "endpoint": "/api/cmdb/cloud-resources", "service": "cloud-monitoring-service", "method": "GET" }
+      ]
+    },
+    "analytics-pro": {
+      "name": "Analytics Pro",
+      "route": "/analytics-pro",
+      "description": "Advanced analytics and reporting",
+      "apis": [
+        { "endpoint": "/api/analytics/advanced", "service": "advanced-analytics-service", "method": "GET" },
+        { "endpoint": "/api/analytics/trends", "service": "analytics-service", "method": "GET" },
+        { "endpoint": "/api/analytics/predictions", "service": "ai-enhanced-service", "method": "GET" },
+        { "endpoint": "/api/reports/generate", "service": "reports-service", "method": "POST" }
+      ]
+    },
+    "reports": {
+      "name": "Reports",
+      "route": "/reports",
+      "description": "Report generation and viewing",
+      "apis": [
+        { "endpoint": "/api/reports", "service": "reports-service", "method": "GET" },
+        { "endpoint": "/api/reports/generate", "service": "reports-service", "method": "POST" },
+        { "endpoint": "/api/reports/:id/download", "service": "reports-service", "method": "GET" }
+      ]
+    },
+    "workflows": {
+      "name": "Workflows",
+      "route": "/workflows",
+      "description": "Automation workflow management",
+      "apis": [
+        { "endpoint": "/api/workflows", "service": "workflow-service", "method": "GET" },
+        { "endpoint": "/api/workflows", "service": "workflow-service", "method": "POST" },
+        { "endpoint": "/api/workflows/:id", "service": "workflow-service", "method": "PUT" },
+        { "endpoint": "/api/workflows/:id/execute", "service": "workflow-service", "method": "POST" }
+      ]
+    },
+    "knowledge-base": {
+      "name": "Knowledge Base",
+      "route": "/knowledge-base",
+      "description": "KB articles and documentation",
+      "apis": [
+        { "endpoint": "/api/kb/articles", "service": "knowledge-base-service", "method": "GET" },
+        { "endpoint": "/api/kb/articles/:id", "service": "knowledge-base-service", "method": "GET" },
+        { "endpoint": "/api/kb/search", "service": "search-service", "method": "GET" },
+        { "endpoint": "/api/kb/categories", "service": "knowledge-base-service", "method": "GET" }
+      ]
+    },
+    "sla-management": {
+      "name": "SLA Management",
+      "route": "/sla",
+      "description": "SLA policies and breach tracking",
+      "apis": [
+        { "endpoint": "/api/sla/policies", "service": "sla-service", "method": "GET" },
+        { "endpoint": "/api/sla/policies", "service": "sla-service", "method": "POST" },
+        { "endpoint": "/api/sla/breaches", "service": "sla-service", "method": "GET" },
+        { "endpoint": "/api/sla/metrics", "service": "sla-service", "method": "GET" }
+      ]
+    },
+    "ops-center": {
+      "name": "Operations Center",
+      "route": "/ops-center",
+      "description": "Intelligent Operations Center",
+      "apis": [
+        { "endpoint": "/api/ops/health", "service": "intelligent-ops-center", "method": "GET" },
+        { "endpoint": "/api/ops/anomalies", "service": "intelligent-ops-center", "method": "GET" },
+        { "endpoint": "/api/ops/capacity", "service": "intelligent-ops-center", "method": "GET" },
+        { "endpoint": "/api/impact-analysis/services", "service": "intelligent-ops-center", "method": "GET" }
+      ]
+    },
+    "security-center": {
+      "name": "Security Center",
+      "route": "/security-center",
+      "description": "Zero Trust Security Dashboard",
+      "apis": [
+        { "endpoint": "/api/security/assessment", "service": "zero-trust-gateway", "method": "GET" },
+        { "endpoint": "/api/security/devices", "service": "zero-trust-gateway", "method": "GET" },
+        { "endpoint": "/api/security/threats", "service": "security-hardening-service", "method": "GET" },
+        { "endpoint": "/api/security/audit", "service": "auth-service", "method": "GET" }
+      ]
+    },
+    "agent-assignments": {
+      "name": "Agent Assignments",
+      "route": "/agent-assignments",
+      "description": "Zone-based agent assignment",
+      "apis": [
+        { "endpoint": "/api/assignments", "service": "agent-assignment-service", "method": "GET" },
+        { "endpoint": "/api/assignments", "service": "agent-assignment-service", "method": "POST" },
+        { "endpoint": "/api/assignments/zones", "service": "agent-assignment-service", "method": "GET" },
+        { "endpoint": "/api/assignments/conflicts", "service": "agent-assignment-service", "method": "GET" }
+      ]
+    },
+    "tenant-management": {
+      "name": "Tenant Management",
+      "route": "/tenant-management",
+      "description": "Multi-tenant administration",
+      "apis": [
+        { "endpoint": "/api/tenants", "service": "tenant-service", "method": "GET" },
+        { "endpoint": "/api/tenants", "service": "tenant-service", "method": "POST" },
+        { "endpoint": "/api/tenants/:id", "service": "tenant-service", "method": "PUT" },
+        { "endpoint": "/api/tenants/:id/users", "service": "tenant-service", "method": "GET" }
+      ]
+    },
+    "settings": {
+      "name": "Settings",
+      "route": "/settings",
+      "description": "User and system settings",
+      "apis": [
+        { "endpoint": "/api/configuration", "service": "configuration-service", "method": "GET" },
+        { "endpoint": "/api/configuration", "service": "configuration-service", "method": "PUT" },
+        { "endpoint": "/api/users/preferences", "service": "user-service", "method": "GET" },
+        { "endpoint": "/api/users/preferences", "service": "user-service", "method": "PUT" }
+      ]
+    },
+    "notifications": {
+      "name": "Notifications",
+      "route": "/admin/notifications",
+      "description": "Notification management",
+      "apis": [
+        { "endpoint": "/api/notifications", "service": "notification-service", "method": "GET" },
+        { "endpoint": "/api/notifications/settings", "service": "notification-service", "method": "GET" },
+        { "endpoint": "/api/notifications/settings", "service": "notification-service", "method": "PUT" }
+      ]
+    },
+    "search": {
+      "name": "Global Search",
+      "route": "/search",
+      "description": "Full-text search across all entities",
+      "apis": [
+        { "endpoint": "/api/search", "service": "search-service", "method": "GET" },
+        { "endpoint": "/api/search/tickets", "service": "search-service", "method": "GET" },
+        { "endpoint": "/api/search/users", "service": "search-service", "method": "GET" },
+        { "endpoint": "/api/search/kb", "service": "search-service", "method": "GET" }
+      ]
+    },
+    "login": {
+      "name": "Login",
+      "route": "/login",
+      "description": "User authentication",
+      "apis": [
+        { "endpoint": "/api/auth/login", "service": "auth-service", "method": "POST" },
+        { "endpoint": "/api/auth/refresh", "service": "auth-service", "method": "POST" },
+        { "endpoint": "/api/sso/google", "service": "sso-service", "method": "GET" }
+      ]
+    }
+  },
+  "featureToServices": {
+    "Authentication": {
+      "description": "User login, logout, SSO",
+      "services": ["auth-service", "sso-service", "redis"],
+      "pages": ["login"]
+    },
+    "Ticket Management": {
+      "description": "Create, view, edit, delete tickets",
+      "services": ["ticket-service", "files-service", "search-service", "sla-service", "workflow-service"],
+      "pages": ["tickets-list", "ticket-view", "ticket-create", "ticket-edit", "kanban"]
+    },
+    "User Management": {
+      "description": "User CRUD and RBAC",
+      "services": ["user-service", "auth-service", "tenant-service"],
+      "pages": ["users", "settings"]
+    },
+    "Analytics & Reporting": {
+      "description": "Dashboards, reports, insights",
+      "services": ["analytics-service", "advanced-analytics-service", "reports-service"],
+      "pages": ["dashboard", "analytics-pro", "reports"]
+    },
+    "CMDB & Infrastructure": {
+      "description": "Configuration items and cloud resources",
+      "services": ["cmdb-service", "cloud-monitoring-service"],
+      "pages": ["cmdb"]
+    },
+    "Automation": {
+      "description": "Workflow automation and triggers",
+      "services": ["workflow-service", "notification-service"],
+      "pages": ["workflows"]
+    },
+    "Knowledge Management": {
+      "description": "KB articles and documentation",
+      "services": ["knowledge-base-service", "search-service"],
+      "pages": ["knowledge-base"]
+    },
+    "SLA Management": {
+      "description": "SLA policies and breach tracking",
+      "services": ["sla-service", "notification-service"],
+      "pages": ["sla-management"]
+    },
+    "Operations": {
+      "description": "Health monitoring and anomaly detection",
+      "services": ["intelligent-ops-center", "performance-optimization-service"],
+      "pages": ["ops-center"]
+    },
+    "Security": {
+      "description": "Zero trust and security hardening",
+      "services": ["zero-trust-gateway", "security-hardening-service", "auth-service"],
+      "pages": ["security-center"]
+    },
+    "Multi-Tenancy": {
+      "description": "Tenant isolation and management",
+      "services": ["tenant-service", "user-service"],
+      "pages": ["tenant-management"]
+    },
+    "Agent Assignment": {
+      "description": "Zone-based agent routing",
+      "services": ["agent-assignment-service", "user-service"],
+      "pages": ["agent-assignments"]
+    }
+  },
+  "impactGroups": {
+    "critical": {
+      "description": "Services that affect entire system",
+      "services": ["api-gateway", "auth-service", "postgresql", "redis"]
+    },
+    "high": {
+      "description": "Services that affect core functionality",
+      "services": ["ticket-service", "user-service", "tenant-service", "notification-service"]
+    },
+    "medium": {
+      "description": "Services that affect specific features",
+      "services": ["workflow-service", "sla-service", "search-service", "board-service"]
+    },
+    "low": {
+      "description": "Services with limited blast radius",
+      "services": ["docs-engine", "files-service", "ai-assistant"]
+    }
+  }
+}

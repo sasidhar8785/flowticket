@@ -1,0 +1,266 @@
+# FlowTicket - application alert rules (per service and business level).
+#
+# Every metric used here is emitted by a running FlowTicket service (declared in backend-ex/shared/simple-metrics.cjs and
+# backend-ex/shared/business-metrics.cjs); `npm run check:monitoring` fails when a rule uses a metric or label that does
+# not exist. Keep this file and backend-ex/monitoring/rules/flowticket.rules.yml identical (the checker enforces it).
+#
+# Where a signal is NOT measured, the old rule was removed or re-based on a real signal instead of an invented metric:
+#   - TenantIsolationBreach: tenant_isolation_violations_total counts requests that the tenant guard BLOCKED (403) because
+#     the signed-in user asked for another tenant. It proves an attempt, not a leak: no data was returned.
+#   - LowCustomerSatisfaction: csat_satisfied_ratio = share of "good" ratings of the last 30 days (ticket_csat).
+#   - SLABreach / CriticalSLABreach: sla_compliance_ratio, computed by the sla-service from sla_metrics.
+#   - HighSearchLatency: the search endpoint's latency from http_request_duration_seconds (service="search-service").
+# The old per-service ServiceDown rule (job=~".*-service") matched no target and is replaced by ServiceTargetDown below;
+# the per-service HighErrorRate / HighMemoryUsage are named ServiceHigh... so that they do not clash with the aggregate
+# rules of the same name in alerts.yml.
+#
+# Annotations are written to read well in an e-mail or a log line: summary = one sentence, description = what and where.
+
+groups:
+  # ---------------------------------------------------------------------------------------------------------------
+  # Monitoring self-check: is the monitoring itself working?
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.monitoring_self_check
+    rules:
+      - alert: MonitoringTargetsMissing
+        expr: absent(up{job="flowticket"})
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Prometheus has no FlowTicket service targets"
+          description: "No series up{job=\"flowticket\"} exists for 5 minutes: the scrape configuration is missing, Prometheus cannot reach any service, or the targets were removed. No FlowTicket alert can fire until this is fixed."
+
+      - alert: ServiceTargetDown
+        expr: up{job="flowticket"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.service_name }} cannot be scraped"
+          description: "Prometheus could not read /metrics of {{ $labels.service_name }} ({{ $labels.instance }}) for 2 minutes. The service is down or unreachable, or (api-gateway) METRICS_TOKEN does not match."
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # API quality per service
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.api
+    rules:
+      - alert: ServiceHighErrorRate
+        expr: |
+          100 * sum by (service) (rate(http_requests_total{status_code=~"5.."}[5m]))
+              / sum by (service) (rate(http_requests_total[5m]))
+          > 5
+          and sum by (service) (rate(http_requests_total[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High error rate in {{ $labels.service }}"
+          description: "{{ $labels.service }} answers {{ $value | printf \"%.1f\" }}% of its requests with a 5xx error (threshold 5%, last 5 minutes)."
+
+      - alert: ServiceCriticalErrorRate
+        expr: |
+          100 * sum by (service) (rate(http_requests_total{status_code=~"5.."}[5m]))
+              / sum by (service) (rate(http_requests_total[5m]))
+          > 10
+          and sum by (service) (rate(http_requests_total[5m])) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Critical error rate in {{ $labels.service }}"
+          description: "{{ $labels.service }} answers {{ $value | printf \"%.1f\" }}% of its requests with a 5xx error (threshold 10%, last 5 minutes)."
+
+      - alert: HighResponseTime
+        expr: histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 2
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Slow responses from {{ $labels.service }}"
+          description: "95% of the requests to {{ $labels.service }} finish within {{ $value | printf \"%.2f\" }} seconds or less; the threshold is 2 seconds."
+
+      - alert: CriticalResponseTime
+        expr: histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 5
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Very slow responses from {{ $labels.service }}"
+          description: "95% of the requests to {{ $labels.service }} finish within {{ $value | printf \"%.2f\" }} seconds or less; the critical threshold is 5 seconds."
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Resources of each service process and its database pool
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.resources
+    rules:
+      - alert: DatabaseConnectionsHigh
+        expr: db_pool_connections{state="active"} / ignoring(state) db_pool_max_connections > 0.8
+        for: 2m
+        labels:
+          severity: warning
+          team: database
+        annotations:
+          summary: "Database pool of {{ $labels.service }} is 80% in use"
+          description: "{{ $labels.service }} uses {{ $value | humanizePercentage }} of its database connection pool. Requests will queue when it is full."
+
+      - alert: DatabaseConnectionsCritical
+        expr: db_pool_connections{state="active"} / ignoring(state) db_pool_max_connections > 0.95
+        for: 1m
+        labels:
+          severity: critical
+          team: database
+        annotations:
+          summary: "Database pool of {{ $labels.service }} is exhausted"
+          description: "{{ $labels.service }} uses {{ $value | humanizePercentage }} of its database connection pool; callers are waiting for a free connection."
+
+      - alert: ServiceHighMemoryUsage
+        expr: process_resident_memory_bytes{job="flowticket"} / 1024 / 1024 > 400
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High memory use in {{ $labels.service }}"
+          description: "{{ $labels.service }} uses {{ $value | printf \"%.0f\" }} MB of memory (threshold 400 MB)."
+
+      - alert: CriticalMemoryUsage
+        expr: process_resident_memory_bytes{job="flowticket"} / 1024 / 1024 > 500
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Critical memory use in {{ $labels.service }}"
+          description: "{{ $labels.service }} uses {{ $value | printf \"%.0f\" }} MB of memory (threshold 500 MB); it may be restarted by the container limit."
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Help desk business signals
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.business
+    rules:
+      - alert: SLABreach
+        expr: sla_compliance_ratio < 0.9 and ignoring(window) sla_tracked_tickets >= 10
+        for: 5m
+        labels:
+          severity: warning
+          team: support
+        annotations:
+          summary: "SLA compliance below 90%"
+          description: "Only {{ $value | humanizePercentage }} of the SLA-tracked tickets of the last 30 days met their first-response and resolution targets."
+
+      - alert: CriticalSLABreach
+        expr: sla_compliance_ratio < 0.8 and ignoring(window) sla_tracked_tickets >= 10
+        for: 2m
+        labels:
+          severity: critical
+          team: support
+        annotations:
+          summary: "SLA compliance below 80%"
+          description: "Only {{ $value | humanizePercentage }} of the SLA-tracked tickets of the last 30 days met their first-response and resolution targets."
+
+      - alert: HighTicketBacklog
+        expr: tickets_by_status{status="open"} > 100
+        for: 10m
+        labels:
+          severity: warning
+          team: support
+        annotations:
+          summary: "High ticket backlog"
+          description: "{{ $value }} tickets are in status open (all tenants together; threshold 100)."
+
+      - alert: LowCustomerSatisfaction
+        expr: csat_satisfied_ratio < 0.7 and ignoring(window) csat_responses >= 10
+        for: 30m
+        labels:
+          severity: warning
+          team: support
+        annotations:
+          summary: "Low customer satisfaction"
+          description: "Only {{ $value | humanizePercentage }} of the satisfaction answers of the last 30 days are rated good (threshold 70%)."
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Search, workflows, real time
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.services
+    rules:
+      - alert: SearchServiceDown
+        expr: up{job="flowticket", service_name="search-service"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Search service is down"
+          description: "The search service ({{ $labels.instance }}) cannot be scraped; ticket and knowledge-base search is unavailable."
+
+      - alert: HighSearchLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="search-service", route="/api/search"}[5m]))) > 1
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Slow search"
+          description: "95% of the search requests finish within {{ $value | printf \"%.2f\" }} seconds or less; the threshold is 1 second."
+
+      - alert: WorkflowExecutionFailures
+        expr: sum(increase(workflow_executions_total{status="failed"}[10m])) > 5
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Workflow executions are failing"
+          description: "{{ $value | printf \"%.0f\" }} workflow executions failed in the last 10 minutes (threshold 5). Open Workflows > Executions for the failing step."
+
+      - alert: WebSocketConnectionsDrop
+        expr: delta(websocket_connections_active[5m]) < -50
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Real-time connections are dropping"
+          description: "{{ $value | printf \"%.0f\" }} WebSocket connections were lost in 5 minutes. The websocket service or the gateway may have restarted."
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Security
+  # ---------------------------------------------------------------------------------------------------------------
+  - name: flowticket.security
+    rules:
+      - alert: TenantIsolationBreach
+        expr: sum(increase(tenant_isolation_violations_total[5m])) > 0
+        for: 0s
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "SECURITY: cross-tenant access attempt blocked"
+          description: "{{ $value | printf \"%.0f\" }} request(s) in the last 5 minutes asked for another tenant's data (x-tenant-id differs from the signed-in user's tenant). The tenant guard answered 403, no data was returned. Check the service logs for the user."
+
+      - alert: HighFailedLogins
+        expr: 60 * sum(rate(auth_attempts_total{result=~"failure|mfa_failed"}[5m])) > 20
+        for: 2m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Many failed sign-ins"
+          description: "{{ $value | printf \"%.0f\" }} failed sign-ins per minute (wrong password or wrong two-step code; threshold 20 per minute)."
+
+      - alert: SuspiciousLoginActivity
+        expr: 60 * sum(rate(auth_attempts_total{result=~"failure|mfa_failed"}[1m])) > 60
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "SECURITY: possible password-guessing attack"
+          description: "{{ $value | printf \"%.0f\" }} failed sign-ins per minute (threshold 60 per minute). Look for one address in the gateway log; the per-IP and per-account limits answer 429 meanwhile."

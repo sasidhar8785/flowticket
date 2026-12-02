@@ -1,0 +1,38 @@
+{
+  "name": "security-hardening-service",
+  "version": "1.0.0",
+  "description": "Enterprise Security Hardening Service with threat detection, audit logging, and compliance reporting",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.0.0",
+    "express-rate-limit": "^6.7.0",
+    "express-validator": "^7.0.1",
+    "bcryptjs": "^2.4.3",
+    "jsonwebtoken": "^9.0.1",
+    "crypto": "^1.0.1",
+    "node-cron": "^3.0.2",
+    "winston": "^3.10.0",
+    "pg": "^8.11.0",
+    "redis": "^4.6.7",
+    "uuid": "^9.0.0",
+    "validator": "^13.9.0",
+    "xss": "^1.0.14",
+    "dotenv": "^16.3.1",
+    "lodash": "^4.17.21"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "author": "Flow Ticket Verse Team",
+  "license": "MIT"
+}

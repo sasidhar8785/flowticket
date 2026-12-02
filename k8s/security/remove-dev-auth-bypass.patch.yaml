@@ -1,0 +1,245 @@
+---
+# Security Patch: Remove Development Authentication Bypasses
+# This patch removes all development mode authentication bypasses from microservices
+# Apply with: kubectl apply -k k8s/security/kustomization.yaml
+
+# Patch for API Gateway - Remove dev mode auth bypass
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: production
+spec:
+  template:
+    spec:
+      containers:
+        - name: api-gateway
+          env:
+            # Remove NODE_ENV=development override
+            - name: NODE_ENV
+              value: "production"
+            # Enforce authentication
+            - name: ENFORCE_AUTH
+              value: "true"
+            # Disable mock mode
+            - name: MOCK_MODE
+              value: "false"
+            # Require valid JWT tokens
+            - name: REQUIRE_JWT
+              value: "true"
+            # Enable rate limiting
+            - name: ENABLE_RATE_LIMIT
+              value: "true"
+            # JWT secret from Vault
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: vault-app-secrets
+                  key: jwt-secret
+            # Refresh token secret from Vault
+            - name: JWT_REFRESH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: vault-app-secrets
+                  key: jwt-refresh-secret
+---
+# Patch for Auth Service - Enforce production security
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  namespace: production
+spec:
+  template:
+    spec:
+      containers:
+        - name: auth-service
+          env:
+            - name: NODE_ENV
+              value: "production"
+            # Remove password complexity bypass
+            - name: ENFORCE_PASSWORD_COMPLEXITY
+              value: "true"
+            # Minimum password length
+            - name: MIN_PASSWORD_LENGTH
+              value: "12"
+            # Require MFA for admin users
+            - name: REQUIRE_MFA_ADMIN
+              value: "true"
+            # Lock account after failed attempts
+            - name: MAX_LOGIN_ATTEMPTS
+              value: "5"
+            - name: ACCOUNT_LOCKOUT_MINUTES
+              value: "30"
+            # Session timeout (15 minutes)
+            - name: SESSION_TIMEOUT_MINUTES
+              value: "15"
+            # Disable "remember me" in production
+            - name: ALLOW_REMEMBER_ME
+              value: "false"
+---
+# Patch for User Service - Remove test user creation
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+  namespace: production
+spec:
+  template:
+    spec:
+      containers:
+        - name: user-service
+          env:
+            - name: NODE_ENV
+              value: "production"
+            # Disable auto-creation of test users
+            - name: AUTO_CREATE_TEST_USERS
+              value: "false"
+            # Require email verification
+            - name: REQUIRE_EMAIL_VERIFICATION
+              value: "true"
+            # Disable public user creation
+            - name: ALLOW_PUBLIC_REGISTRATION
+              value: "false"
+            # Require admin approval for new users
+            - name: REQUIRE_ADMIN_APPROVAL
+              value: "true"
+---
+# Patch for Tenant Service - Remove mock tenant
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tenant-service
+  namespace: production
+spec:
+  template:
+    spec:
+      containers:
+        - name: tenant-service
+          env:
+            - name: NODE_ENV
+              value: "production"
+            # Remove auto-creation of mock tenant
+            - name: AUTO_CREATE_MOCK_TENANT
+              value: "false"
+            # Enforce tenant isolation
+            - name: ENFORCE_TENANT_ISOLATION
+              value: "true"
+            # Require tenant verification
+            - name: REQUIRE_TENANT_VERIFICATION
+              value: "true"
+---
+# Patch for All Microservices - Global Security Settings
+# Apply these environment variables to ALL service deployments
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: security-config
+  namespace: production
+data:
+  # Production mode
+  NODE_ENV: "production"
+  
+  # Authentication enforcement
+  ENFORCE_AUTH: "true"
+  REQUIRE_JWT: "true"
+  
+  # Disable development features
+  MOCK_MODE: "false"
+  DEBUG_MODE: "false"
+  VERBOSE_LOGGING: "false"
+  
+  # Security headers
+  ENABLE_CORS: "true"
+  CORS_ORIGIN: "https://flowticket.yourdomain.com"
+  ENABLE_HELMET: "true"
+  
+  # Rate limiting (per IP per minute)
+  RATE_LIMIT_ENABLED: "true"
+  RATE_LIMIT_MAX_REQUESTS: "100"
+  RATE_LIMIT_WINDOW_MINUTES: "1"
+  
+  # Request validation
+  VALIDATE_REQUEST_BODY: "true"
+  MAX_REQUEST_BODY_SIZE: "10mb"
+  
+  # Database security
+  DB_SSL_MODE: "require"
+  DB_SSL_REJECT_UNAUTHORIZED: "true"
+  
+  # Redis security
+  REDIS_TLS_ENABLED: "true"
+  
+  # API security
+  API_KEY_REQUIRED: "true"
+  API_VERSION_REQUIRED: "true"
+  
+  # Logging
+  LOG_LEVEL: "info"  # not "debug"
+  LOG_SENSITIVE_DATA: "false"
+  SANITIZE_LOGS: "true"
+  
+  # Vault integration
+  VAULT_ADDR: "https://vault.vault.svc.cluster.local:8200"
+  VAULT_ENABLED: "true"
+---
+# Script to remove development code from source files
+# This is a ConfigMap containing a script to be run manually or in CI/CD
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dev-code-removal-script
+  namespace: production
+data:
+  remove-dev-bypasses.sh: |
+    #!/bin/bash
+    # Script to identify and remove development authentication bypasses
+    
+    set -e
+    
+    echo "Scanning for development authentication bypasses..."
+    
+    # Patterns to search for
+    PATTERNS=(
+      "if.*development.*return.*mock"
+      "NODE_ENV.*development"
+      "bypass.*auth"
+      "skip.*authentication"
+      "mock.*user"
+      "test.*credentials"
+      "auto.*create.*user"
+      "// TODO.*remove.*in.*production"
+      "FIXME.*production"
+    )
+    
+    # Directories to scan
+    DIRS=(
+      "backend-ex/microservices/auth-service"
+      "backend-ex/microservices/user-service"
+      "backend-ex/microservices/tenant-service"
+      "backend-ex/api-gateway-direct.js"
+      "backend-ex/shared/auth-middleware.js"
+    )
+    
+    for dir in "${DIRS[@]}"; do
+      echo ""
+      echo "Scanning: $dir"
+      
+      for pattern in "${PATTERNS[@]}"; do
+        if grep -rn "$pattern" "$dir" 2>/dev/null; then
+          echo "  ⚠️  Found potential dev bypass: $pattern"
+        fi
+      done
+    done
+    
+    echo ""
+    echo "Review complete. Manually verify and remove any development bypasses."
+    echo ""
+    echo "Common patterns to remove:"
+    echo "1. if (process.env.NODE_ENV === 'development') { /* skip auth */ }"
+    echo "2. Mock user creation without proper authentication"
+    echo "3. Hardcoded test credentials"
+    echo "4. Authentication middleware bypasses"
+    echo "5. Tenant isolation bypasses for testing"
+    echo ""
+    echo "After removal, ensure all tests use proper authentication!"

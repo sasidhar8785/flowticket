@@ -1,0 +1,22 @@
+{
+  "name": "flowticket-ticket-service",
+  "version": "1.0.0",
+  "description": "FlowTicket Ticket Management Microservice",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "express-rate-limit": "^7.1.5",
+    "pg": "^8.11.3"
+  },
+  "keywords": ["microservice", "tickets", "flowticket"],
+  "author": "FlowTicket Team",
+  "license": "MIT"
+}

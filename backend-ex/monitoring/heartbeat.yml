@@ -1,0 +1,79 @@
+# ==============================================================================
+# Heartbeat Configuration - Uptime Monitoring
+# ==============================================================================
+
+heartbeat.monitors:
+
+# FlowTicket Core Services
+- type: http
+  id: api-gateway
+  name: API Gateway
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3080/health"]
+  tags: ["flowticket", "core"]
+
+- type: http
+  id: auth-service
+  name: Auth Service
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3001/health"]
+  tags: ["flowticket", "core"]
+
+- type: http
+  id: ticket-service
+  name: Ticket Service
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3002/health"]
+  tags: ["flowticket", "core"]
+
+- type: http
+  id: user-service
+  name: User Service
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3004/health"]
+  tags: ["flowticket", "core"]
+
+- type: http
+  id: tenant-service
+  name: Tenant Service
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3005/health"]
+  tags: ["flowticket", "core"]
+
+- type: http
+  id: intelligent-ops
+  name: Intelligent Ops Center
+  schedule: '@every 10s'
+  hosts: ["http://host.docker.internal:3040/health"]
+  tags: ["flowticket", "enterprise"]
+
+# Infrastructure
+- type: tcp
+  id: postgresql
+  name: PostgreSQL
+  schedule: '@every 10s'
+  hosts: ["flowticket-postgres-dedicated:5432"]
+  tags: ["infrastructure"]
+
+- type: tcp
+  id: redis
+  name: Redis
+  schedule: '@every 10s'
+  hosts: ["flowticket-redis-dedicated:6379"]
+  tags: ["infrastructure"]
+
+# Output
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.kibana:
+  host: "http://kibana:5601"
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.dashboards.enabled: false
+
+processors:
+  - add_host_metadata: ~

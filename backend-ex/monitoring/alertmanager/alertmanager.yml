@@ -1,0 +1,114 @@
+# FlowTicket - Alertmanager routing.
+#
+# WHAT YOU MUST DO: this file ships with NO notification destination, so out of the box alerts are only listed in the
+# Alertmanager UI (http://localhost:9093) and in Prometheus (http://localhost:9090/alerts). To be told when something
+# breaks, add one destination to the receivers below (see "ADMIN" blocks): a chat webhook, e-mail (SMTP) or any
+# generic webhook. Alertmanager does not expand ${ENV} variables in this file; put the real value here, or keep the
+# secret in a file next to this one and point at it (slack_configs: api_url_file, webhook_configs: url_file,
+# email_configs: auth_password_file). Never commit real webhook URLs, SMTP passwords or API keys.
+#
+# After editing: docker compose --profile monitoring restart alertmanager
+#
+# Labels used for routing are the ones the rules set: severity (critical | warning) and team
+# (platform | database | cache | security | support | infrastructure).
+
+global:
+  resolve_timeout: 5m
+  # ADMIN (e-mail): uncomment and fill in to use email_configs below.
+  # smtp_smarthost: 'smtp.example.com:587'
+  # smtp_from: 'flowticket-alerts@example.com'
+  # smtp_auth_username: 'flowticket-alerts@example.com'
+  # smtp_auth_password_file: '/etc/alertmanager/smtp_password'   # file with the password, mounted next to this config
+
+route:
+  receiver: 'default'
+  group_by: ['alertname', 'severity', 'service', 'service_name']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 12h
+
+  routes:
+    # Security alerts first (and keep going, so a critical security alert also reaches the critical receiver).
+    - matchers:
+        - team="security"
+      receiver: 'security-alerts'
+      repeat_interval: 15m
+      continue: true
+
+    # Database alerts (database pool, PostgreSQL, Redis)
+    - matchers:
+        - team=~"database|cache"
+      receiver: 'database-alerts'
+      continue: true
+
+    # Critical alerts: immediate notification, repeated until fixed
+    - matchers:
+        - severity="critical"
+      receiver: 'critical-alerts'
+      group_wait: 0s
+      repeat_interval: 30m
+
+    # Warning alerts: grouped notification
+    - matchers:
+        - severity="warning"
+      receiver: 'warning-alerts'
+      group_wait: 30s
+      repeat_interval: 4h
+
+receivers:
+  # Receivers without a destination are valid: the alert stays visible in the Alertmanager UI.
+  - name: 'default'
+  - name: 'critical-alerts'
+  - name: 'warning-alerts'
+  - name: 'database-alerts'
+  - name: 'security-alerts'
+
+  # ADMIN: example destinations. Copy ONE of these blocks into the receiver(s) you want, e.g.
+  #
+  #   - name: 'critical-alerts'
+  #     email_configs:
+  #       - to: 'oncall@example.com'
+  #         send_resolved: true
+  #         headers:
+  #           Subject: '[FlowTicket {{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+  #         text: |
+  #           {{ range .Alerts }}{{ .Annotations.summary }}
+  #           {{ .Annotations.description }}
+  #           {{ end }}
+  #
+  #   - name: 'critical-alerts'
+  #     webhook_configs:                       # chat tool, ticket system, your own handler ...
+  #       - url_file: '/etc/alertmanager/webhook_url'   # file containing the URL
+  #         send_resolved: true
+  #
+  #   - name: 'critical-alerts'
+  #     slack_configs:
+  #       - api_url_file: '/etc/alertmanager/slack_webhook_url'   # file containing the Slack incoming-webhook URL
+  #         channel: '#flowticket-alerts'
+  #         title: '{{ .GroupLabels.alertname }}'
+  #         text: '{{ range .Alerts }}{{ .Annotations.summary }}: {{ .Annotations.description }}{{ end }}'
+  #         send_resolved: true
+
+inhibit_rules:
+  # A critical alert hides the warning of the same alert name for the same service.
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ['alertname', 'service']
+
+  # The 1-minute ServiceDown already reports a service that cannot be scraped: do not repeat it as ServiceTargetDown.
+  - source_matchers:
+      - alertname="ServiceDown"
+    target_matchers:
+      - alertname="ServiceTargetDown"
+    equal: ['instance']
+
+  # When the gateway is down, the services' own latency / error warnings are noise.
+  - source_matchers:
+      - alertname=~"ServiceDown|ServiceTargetDown"
+      - service_name="api-gateway"
+    target_matchers:
+      - severity="warning"
+      - team="platform"
+    equal: []

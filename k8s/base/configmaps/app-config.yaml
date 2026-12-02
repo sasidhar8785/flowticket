@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flowticket-app-config
+  namespace: flowticket
+  labels:
+    app: flowticket
+data:
+  # Node Environment
+  NODE_ENV: "production"
+  
+  # Database Configuration
+  DB_HOST: "postgres-service.flowticket.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "flowticket"
+  DB_POOL_MIN: "2"
+  DB_POOL_MAX: "10"
+  
+  # Redis Configuration
+  REDIS_HOST: "redis-service.flowticket.svc.cluster.local"
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  
+  # MeiliSearch Configuration
+  MEILI_HOST: "http://meilisearch-service.flowticket.svc.cluster.local:7700"
+  
+  # JWT Configuration
+  JWT_EXPIRES_IN: "24h"
+  JWT_REFRESH_EXPIRES_IN: "7d"
+  
+  # API Gateway
+  API_GATEWAY_URL: "http://api-gateway:3080"
+  
+  # Service URLs (Internal Cluster DNS)
+  AUTH_SERVICE_URL: "http://auth-service:3001"
+  TICKET_SERVICE_URL: "http://ticket-service:3002"
+  ANALYTICS_SERVICE_URL: "http://analytics-service:3003"
+  USER_SERVICE_URL: "http://user-service:3004"
+  TENANT_SERVICE_URL: "http://tenant-service:3005"
+  WORKFLOW_SERVICE_URL: "http://workflow-service:3006"
+  REPORTS_SERVICE_URL: "http://reports-service:3007"
+  KB_SERVICE_URL: "http://knowledge-base-service:3008"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:3009"
+  FILES_SERVICE_URL: "http://files-service:3010"
+  CONFIG_SERVICE_URL: "http://configuration-service:3011"
+  CMDB_SERVICE_URL: "http://cmdb-service:3012"
+  SEARCH_SERVICE_URL: "http://search-service:3019"
+  
+  # File Upload
+  MAX_FILE_SIZE: "10485760"  # 10MB
+  UPLOAD_DIR: "/app/uploads"
+  
+  # Rate Limiting
+  RATE_LIMIT_WINDOW_MS: "900000"  # 15 minutes
+  RATE_LIMIT_MAX_REQUESTS: "100"
+  
+  # CORS
+  CORS_ORIGIN: "*"
+  
+  # Logging
+  LOG_LEVEL: "info"
+  LOG_FORMAT: "json"
+  
+  # Feature Flags
+  ENABLE_AI_FEATURES: "false"  # Set to "true" when OpenAI keys are configured
+  ENABLE_NOTIFICATIONS: "true"
+  ENABLE_WORKFLOWS: "true"
+  ENABLE_ANALYTICS: "true"

@@ -1,0 +1,11 @@
+---
+# Monitoring Namespace
+# Dedicated namespace for observability infrastructure
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flowticket-monitoring
+  labels:
+    name: flowticket-monitoring
+    purpose: observability
+    app.kubernetes.io/part-of: flow-ticket-verse

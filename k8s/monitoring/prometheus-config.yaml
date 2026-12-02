@@ -1,0 +1,364 @@
+---
+# Prometheus Configuration
+# Scrapes metrics from all microservices
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: flowticket-monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        cluster: 'flowticket-production'
+        environment: 'production'
+    
+    # Alertmanager configuration
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets:
+                - alertmanager:9093
+    
+    # Rule files for alerts
+    rule_files:
+      - /etc/prometheus/rules/*.yml
+    
+    # Scrape configurations
+    scrape_configs:
+      # Prometheus itself
+      - job_name: 'prometheus'
+        static_configs:
+          - targets: ['localhost:9090']
+      
+      # Kubernetes API server
+      - job_name: 'kubernetes-apiservers'
+        kubernetes_sd_configs:
+          - role: endpoints
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: default;kubernetes;https
+      
+      # Kubernetes nodes
+      - job_name: 'kubernetes-nodes'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/${1}/proxy/metrics
+      
+      # Kubernetes pods (all services)
+      - job_name: 'kubernetes-pods'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - flowticket
+                - flowticket-staging
+        relabel_configs:
+          # Only scrape pods with prometheus.io/scrape annotation
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          # Use prometheus.io/path annotation for metrics path
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          # Use prometheus.io/port annotation for metrics port
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          # Add pod metadata as labels
+          - action: labelmap
+            regex: __meta_kubernetes_pod_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            action: replace
+            target_label: kubernetes_node
+      
+      # FlowTicket services (every registry service of backend-ex/shared/service-registry.cjs). Pods are found by their
+      # `app` label and the container port named `http`, so the pod manifests need no prometheus.io annotations. The
+      # target label `service_name` is the service; the metrics carry their own `service` label.
+      # `npm run check:monitoring` verifies that this list matches the service registry.
+      - job_name: 'flowticket'
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - flowticket
+                - flowticket-staging
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: http
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: (auth-service|ticket-service|analytics-service|user-service|tenant-service|workflow-service|reports-service|knowledge-base-service|notification-service|files-service|configuration-service|cmdb-service|cloud-monitoring-service|api-security-service|docs-engine|sla-service|ai-assistant|integration-engine|search-service|board-service|websocket-service|sso-service|ai-enhanced-service|advanced-analytics-service|security-hardening-service|performance-optimization-service|intelligent-ops-center|zero-trust-gateway|agent-assignment-service|mcp-service)
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: service_name
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: kubernetes_pod_name
+
+      # The API gateway protects /metrics (Bearer METRICS_TOKEN). Create the secret once and give the gateway the same value:
+      #   kubectl -n flowticket create secret generic flowticket-metrics-token --from-literal=token="$(openssl rand -hex 24)"
+      #   kubectl -n flowticket-monitoring create secret generic flowticket-metrics-token --from-literal=token=<same value>
+      # The relabel keeps the gateway in job="flowticket" so the rules below cover it.
+      - job_name: 'flowticket-gateway'
+        metrics_path: /metrics
+        authorization:
+          type: Bearer
+          credentials_file: /etc/prometheus/metrics-token/token
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - flowticket
+                - flowticket-staging
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: http
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: api-gateway
+          - target_label: job
+            replacement: flowticket
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: service_name
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: kubernetes_pod_name
+
+      # PostgreSQL
+      - job_name: 'postgresql'
+        static_configs:
+          - targets: ['postgres-exporter:9187']
+        relabel_configs:
+          - target_label: service
+            replacement: postgresql
+      
+      # Redis
+      - job_name: 'redis'
+        static_configs:
+          - targets: ['redis-exporter:9121']
+        relabel_configs:
+          - target_label: service
+            replacement: redis
+      
+      # MeiliSearch
+      - job_name: 'meilisearch'
+        static_configs:
+          - targets: ['meilisearch:7700']
+        metrics_path: /metrics
+        relabel_configs:
+          - target_label: service
+            replacement: meilisearch
+      
+      # Node Exporter (system metrics)
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_endpoints_name]
+            action: keep
+            regex: node-exporter
+          - action: labelmap
+            regex: __meta_kubernetes_service_label_(.+)
+      
+      # kube-state-metrics (Kubernetes object metrics)
+      - job_name: 'kube-state-metrics'
+        static_configs:
+          - targets: ['kube-state-metrics:8080']
+
+  # Alert rules. Every metric and label is verified against the services' declared metrics by
+  # `npm run check:monitoring` (backend-ex). The exporter rules (container_*, kube_*, pg_*, redis_*) need the exporters
+  # of this directory.
+  alert_rules.yml: |
+    groups:
+      - name: monitoring_self_check
+        interval: 30s
+        rules:
+          - alert: MonitoringTargetsMissing
+            expr: absent(up{job="flowticket"})
+            for: 5m
+            labels:
+              severity: critical
+              category: availability
+            annotations:
+              summary: "Prometheus has no FlowTicket service targets"
+              description: "No series up{job=\"flowticket\"} exists for 5 minutes: pods are not found (check the app label and the container port named http), or Prometheus cannot reach them."
+
+          - alert: ServiceTargetDown
+            expr: up{job="flowticket"} == 0
+            for: 2m
+            labels:
+              severity: critical
+              category: availability
+            annotations:
+              summary: "Service {{ $labels.service_name }} cannot be scraped"
+              description: "Prometheus could not read /metrics of {{ $labels.service_name }} (pod {{ $labels.kubernetes_pod_name }}) for 2 minutes. For api-gateway check the flowticket-metrics-token secret."
+
+      - name: service_availability
+        interval: 30s
+        rules:
+          # Service down alert
+          - alert: ServiceDown
+            expr: up == 0
+            for: 2m
+            labels:
+              severity: critical
+              category: availability
+            annotations:
+              summary: "Service {{ $labels.job }} is down"
+              description: "{{ $labels.job }} has been down for more than 2 minutes."
+          
+          # High error rate
+          - alert: HighErrorRate
+            expr: |
+              sum by (service) (rate(http_requests_total{status_code=~"5.."}[5m]))
+                / sum by (service) (rate(http_requests_total[5m])) > 0.05
+              and sum by (service) (rate(http_requests_total[5m])) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+              category: errors
+            annotations:
+              summary: "High error rate in {{ $labels.service }}"
+              description: "{{ $value | humanizePercentage }} of the requests to {{ $labels.service }} fail with a 5xx error."
+          
+          # API Gateway specific alerts
+          - alert: APIGatewayHighLatency
+            expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="api-gateway"}[5m]))) > 1
+            for: 5m
+            labels:
+              severity: warning
+              category: performance
+            annotations:
+              summary: "API Gateway has high latency"
+              description: "95th percentile latency is {{ $value }}s on API Gateway."
+      
+      - name: resource_usage
+        interval: 30s
+        rules:
+          # High CPU usage
+          - alert: HighCPUUsage
+            expr: (sum(rate(container_cpu_usage_seconds_total[5m])) by (pod, namespace) * 100) > 80
+            for: 5m
+            labels:
+              severity: warning
+              category: resources
+            annotations:
+              summary: "High CPU usage on {{ $labels.pod }}"
+              description: "CPU usage is {{ $value }}% on {{ $labels.pod }} in {{ $labels.namespace }}."
+          
+          # High memory usage
+          - alert: HighMemoryUsage
+            expr: (sum(container_memory_working_set_bytes) by (pod, namespace) / sum(container_spec_memory_limit_bytes) by (pod, namespace) * 100) > 80
+            for: 5m
+            labels:
+              severity: warning
+              category: resources
+            annotations:
+              summary: "High memory usage on {{ $labels.pod }}"
+              description: "Memory usage is {{ $value }}% on {{ $labels.pod }} in {{ $labels.namespace }}."
+          
+          # Pod restart alert
+          - alert: PodRestartingFrequently
+            expr: rate(kube_pod_container_status_restarts_total[1h]) > 5
+            for: 5m
+            labels:
+              severity: warning
+              category: stability
+            annotations:
+              summary: "Pod {{ $labels.pod }} is restarting frequently"
+              description: "Pod has restarted {{ $value }} times in the last hour."
+      
+      - name: database
+        interval: 30s
+        rules:
+          # PostgreSQL connection pool exhaustion
+          - alert: PostgreSQLConnectionPoolExhausted
+            expr: pg_stat_database_numbackends / pg_settings_max_connections * 100 > 80
+            for: 5m
+            labels:
+              severity: warning
+              category: database
+            annotations:
+              summary: "PostgreSQL connection pool near exhaustion"
+              description: "{{ $value }}% of max connections in use."
+          
+          # PostgreSQL slow queries
+          - alert: PostgreSQLSlowQueries
+            expr: rate(pg_stat_statements_mean_time_seconds[5m]) > 1
+            for: 5m
+            labels:
+              severity: warning
+              category: database
+            annotations:
+              summary: "PostgreSQL has slow queries"
+              description: "Average query time is {{ $value }}s."
+          
+          # Redis memory usage
+          - alert: RedisMemoryHigh
+            expr: redis_memory_used_bytes / redis_memory_max_bytes * 100 > 80
+            for: 5m
+            labels:
+              severity: warning
+              category: cache
+            annotations:
+              summary: "Redis memory usage is high"
+              description: "Redis is using {{ $value }}% of max memory."
+      
+      - name: business_metrics
+        interval: 30s
+        rules:
+          # Ticket creation rate drop
+          - alert: TicketCreationRateDrop
+            expr: sum(increase(ticket_operations_total{operation="create"}[12h])) == 0
+            for: 30m
+            labels:
+              severity: warning
+              category: business
+            annotations:
+              summary: "No tickets have been created for 12 hours"
+              description: "The ticket service has not created a ticket (web, API or inbound e-mail) in 12 hours. Check ticket intake, the gateway and the inbound e-mail routes."
+          
+          # Authentication failures spike
+          - alert: AuthenticationFailureSpike
+            expr: 60 * sum(rate(auth_attempts_total{result=~"failure|mfa_failed|locked"}[5m])) > 30
+            for: 5m
+            labels:
+              severity: warning
+              category: security
+            annotations:
+              summary: "High authentication failure rate"
+              description: "{{ $value | printf \"%.0f\" }} failed or blocked sign-in attempts per minute (threshold 30)."

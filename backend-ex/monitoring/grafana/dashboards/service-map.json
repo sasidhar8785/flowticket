@@ -1,0 +1,280 @@
+{
+  "title": "FlowTicket - Service Map & Impact Analysis",
+  "uid": "flowticket-servicemap",
+  "tags": ["flowticket", "service-map", "dependencies", "impact"],
+  "timezone": "browser",
+  "schemaVersion": 16,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "datasource", "uid": "grafana" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Service Dependency Overview",
+      "type": "row",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 1 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "title": "Service Health Matrix",
+      "type": "table",
+      "gridPos": { "x": 0, "y": 1, "w": 12, "h": 10 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "up * on(instance) group_left(service) label_replace(up, \"service\", \"$1\", \"instance\", \".*:(\\\\d+)\")",
+          "format": "table",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "__name__": true },
+            "renameByName": { "instance": "Service Endpoint", "job": "Category", "Value": "Status" }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "align": "left" },
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "✅ UP", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "❌ DOWN", "color": "red" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Service Categories",
+      "type": "piechart",
+      "gridPos": { "x": 12, "y": 1, "w": 6, "h": 10 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "count(up{job=\"flowticket\"} == 1) by (job)",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "values": ["value"] },
+        "pieType": "donut"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Infrastructure Health",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 1, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{job=\"postgresql\"}", "refId": "A" },
+        { "expr": "up{job=\"redis\"}", "refId": "B" },
+        { "expr": "up{job=\"loki\"}", "refId": "C" }
+      ],
+      "options": { "graphMode": "none", "colorMode": "background", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" } } }
+          ]
+        },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "A" }, "properties": [{ "id": "displayName", "value": "PostgreSQL" }] },
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [{ "id": "displayName", "value": "Redis" }] },
+          { "matcher": { "id": "byFrameRefID", "options": "C" }, "properties": [{ "id": "displayName", "value": "Loki" }] }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "Critical Path Services",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 6, "w": 6, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{instance=~\".*:3080\"}", "refId": "A" },
+        { "expr": "up{instance=~\".*:3001\"}", "refId": "B" },
+        { "expr": "up{instance=~\".*:3002\"}", "refId": "C" }
+      ],
+      "options": { "graphMode": "none", "colorMode": "background", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" } } }
+          ]
+        },
+        "overrides": [
+          { "matcher": { "id": "byFrameRefID", "options": "A" }, "properties": [{ "id": "displayName", "value": "API Gateway" }] },
+          { "matcher": { "id": "byFrameRefID", "options": "B" }, "properties": [{ "id": "displayName", "value": "Auth Service" }] },
+          { "matcher": { "id": "byFrameRefID", "options": "C" }, "properties": [{ "id": "displayName", "value": "Ticket Service" }] }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Impact Analysis",
+      "type": "row",
+      "gridPos": { "x": 0, "y": 11, "w": 24, "h": 1 },
+      "collapsed": false
+    },
+    {
+      "id": 7,
+      "title": "Service Request Flow (Last 5 min)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(http_requests_total[5m])) by (service)", "legendFormat": "{{service}}", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": { "lineWidth": 2, "fillOpacity": 20, "stacking": { "mode": "normal" } }
+        }
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"] } }
+    },
+    {
+      "id": 8,
+      "title": "Error Propagation (Impact Detection)",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(http_errors_total[5m])) by (service)", "legendFormat": "{{service}}", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "lineWidth": 2, "fillOpacity": 30 },
+          "thresholds": { "mode": "absolute", "steps": [{ "value": null, "color": "green" }, { "value": 0.1, "color": "yellow" }, { "value": 1, "color": "red" }] }
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Service Latency (Dependency Impact)",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)) * 1000", "legendFormat": "{{service}} p99", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "lineWidth": 2, "fillOpacity": 10 }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Dependency Tiers",
+      "type": "row",
+      "gridPos": { "x": 0, "y": 28, "w": 24, "h": 1 },
+      "collapsed": false
+    },
+    {
+      "id": 11,
+      "title": "Tier 1: Gateway Layer",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 29, "w": 6, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{instance=~\".*:3080\"}", "refId": "A" }
+      ],
+      "options": { "graphMode": "area", "colorMode": "background" },
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "API Gateway (3080)",
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "HEALTHY", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "FAILED", "color": "red" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Tier 2: Auth & Core Services",
+      "type": "bargauge",
+      "gridPos": { "x": 6, "y": 29, "w": 6, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{instance=~\".*:(3001|3002|3003|3004|3005)\"}", "legendFormat": "{{instance}}", "refId": "A" }
+      ],
+      "options": { "displayMode": "lcd", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "value": null, "color": "red" }, { "value": 1, "color": "green" }] }
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Tier 3: Supporting Services",
+      "type": "bargauge",
+      "gridPos": { "x": 12, "y": 29, "w": 6, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{instance=~\".*:(3006|3007|3008|3009|3010|3011|3012)\"}", "legendFormat": "{{instance}}", "refId": "A" }
+      ],
+      "options": { "displayMode": "lcd", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "value": null, "color": "red" }, { "value": 1, "color": "green" }] }
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Tier 4: Enterprise & AI",
+      "type": "bargauge",
+      "gridPos": { "x": 18, "y": 29, "w": 6, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "up{instance=~\".*:(3030|3031|3032|3033|3034|3040|3041|3042)\"}", "legendFormat": "{{instance}}", "refId": "A" }
+      ],
+      "options": { "displayMode": "lcd", "orientation": "horizontal" },
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "value": null, "color": "red" }, { "value": 1, "color": "green" }] }
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Service Dependency Text Map",
+      "type": "text",
+      "gridPos": { "x": 0, "y": 35, "w": 24, "h": 10 },
+      "options": {
+        "mode": "markdown",
+        "content": "## 🗺️ FlowTicket Service Dependency Map\n\n### Architecture Tiers\n\n```\n┌─────────────────────────────────────────────────────────────────────────────┐\n│                           FRONTEND (React UI :8080)                          │\n└─────────────────────────────────┬───────────────────────────────────────────┘\n                                  │\n                                  ▼\n┌─────────────────────────────────────────────────────────────────────────────┐\n│                        API GATEWAY (:3080)                                   │\n│   Rate Limiting │ Auth Validation │ Request Routing │ Load Balancing        │\n└───────┬─────────────────┬─────────────────┬─────────────────┬───────────────┘\n        │                 │                 │                 │\n        ▼                 ▼                 ▼                 ▼\n┌───────────────┐ ┌───────────────┐ ┌───────────────┐ ┌───────────────┐\n│ Auth Service  │ │Ticket Service │ │ User Service  │ │Tenant Service │\n│    :3001      │ │    :3002      │ │    :3004      │ │    :3005      │\n└───────┬───────┘ └───────┬───────┘ └───────┬───────┘ └───────┬───────┘\n        │                 │                 │                 │\n        └─────────────────┴─────────────────┴─────────────────┘\n                                  │\n                                  ▼\n┌─────────────────────────────────────────────────────────────────────────────┐\n│                         INFRASTRUCTURE LAYER                                 │\n│  PostgreSQL (:5434)  │  Redis (:6380)  │  MeiliSearch (:7700)               │\n└─────────────────────────────────────────────────────────────────────────────┘\n```\n\n### Impact Analysis Guide\n\n| Service Down | Direct Impact | Cascading Impact |\n|--------------|---------------|------------------|\n| **API Gateway** | ALL services unreachable | Complete system outage |\n| **Auth Service** | No logins, token refresh fails | All authenticated requests fail |\n| **PostgreSQL** | Data persistence fails | All core services fail |\n| **Redis** | Cache miss, sessions lost | Performance degradation |\n| **Ticket Service** | No ticket operations | Board, SLA, Workflow affected |\n| **Notification** | No alerts sent | SLA breach notifications fail |"
+      }
+    }
+  ]
+}

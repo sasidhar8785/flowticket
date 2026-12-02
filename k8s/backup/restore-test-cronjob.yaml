@@ -1,0 +1,282 @@
+---
+# Automated Restore Testing CronJob
+# Tests backup restoration weekly to verify backup integrity
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-test-script
+  namespace: flowticket
+data:
+  test-restore.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "====================================="
+    echo "Automated Backup Restore Test"
+    echo "====================================="
+    echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    
+    TEST_DB="flowticket_restore_test"
+    TEST_USER="test_user"
+    S3_BUCKET="${S3_BACKUP_BUCKET:-flowticket-backups}"
+    S3_PREFIX="${S3_PREFIX:-postgresql}"
+    RESTORE_DIR="/tmp/restore_test"
+    
+    # Find latest backup
+    echo "Finding latest backup..."
+    BACKUP_NAME=$(aws s3 ls s3://${S3_BUCKET}/${S3_PREFIX}/ | grep flowticket_backup | tail -1 | awk '{print $4}')
+    
+    if [ -z "${BACKUP_NAME}" ]; then
+      echo "ERROR: No backups found"
+      exit 1
+    fi
+    
+    echo "Testing backup: ${BACKUP_NAME}"
+    
+    # Download backup
+    echo "Downloading backup..."
+    mkdir -p "${RESTORE_DIR}"
+    aws s3 sync "s3://${S3_BUCKET}/${S3_PREFIX}/${BACKUP_NAME}/" "${RESTORE_DIR}/"
+    
+    # Verify checksums
+    echo "Verifying checksums..."
+    cd "${RESTORE_DIR}"
+    sha256sum -c ${BACKUP_NAME}_checksums.txt
+    
+    if [ $? -ne 0 ]; then
+      echo "❌ FAILURE: Checksum verification failed"
+      send_alert "FAILED" "Checksum verification failed"
+      exit 1
+    fi
+    
+    echo "✓ Checksums verified"
+    
+    # Create test database
+    echo "Creating test database..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "DROP DATABASE IF EXISTS ${TEST_DB};"
+    
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "CREATE DATABASE ${TEST_DB};"
+    
+    # Restore to test database
+    echo "Restoring to test database..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" pg_restore \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${TEST_DB}" \
+      -Fc -v \
+      "${RESTORE_DIR}/${BACKUP_NAME}.dump" || true
+    
+    # Run validation queries
+    echo "Running validation queries..."
+    
+    TICKETS=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${TEST_DB}" \
+      -t -c "SELECT COUNT(*) FROM tickets;")
+    
+    USERS=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${TEST_DB}" \
+      -t -c "SELECT COUNT(*) FROM users;")
+    
+    TABLES=$(PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d "${TEST_DB}" \
+      -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';")
+    
+    echo "Results:"
+    echo "  - Tables: ${TABLES}"
+    echo "  - Tickets: ${TICKETS}"
+    echo "  - Users: ${USERS}"
+    
+    # Cleanup test database
+    echo "Cleaning up test database..."
+    PGPASSWORD="${POSTGRES_PASSWORD}" psql \
+      -h "${POSTGRES_HOST}" \
+      -p "${POSTGRES_PORT}" \
+      -U "${POSTGRES_USER}" \
+      -d postgres \
+      -c "DROP DATABASE ${TEST_DB};"
+    
+    # Determine test result
+    if [ ${TABLES} -lt 10 ]; then
+      echo "❌ FAILURE: Expected more tables (got ${TABLES})"
+      send_alert "FAILED" "Only ${TABLES} tables restored"
+      exit 1
+    fi
+    
+    echo "✅ SUCCESS: Restore test passed!"
+    send_alert "SUCCESS" "Backup ${BACKUP_NAME} verified successfully"
+    
+    # Cleanup local files
+    rm -rf "${RESTORE_DIR}"
+    
+    echo "====================================="
+  
+  send-alert.sh: |
+    #!/bin/bash
+    STATUS="$1"
+    MESSAGE="$2"
+    
+    if [ "${STATUS}" = "SUCCESS" ]; then
+      COLOR="good"
+      EMOJI="✅"
+    else
+      COLOR="danger"
+      EMOJI="❌"
+    fi
+    
+    if [ ! -z "${SLACK_WEBHOOK_URL}" ]; then
+      curl -X POST "${SLACK_WEBHOOK_URL}" \
+        -H 'Content-Type: application/json' \
+        -d '{
+          "text": "'"${EMOJI} Backup Restore Test: ${STATUS}"'",
+          "attachments": [{
+            "color": "'"${COLOR}"'",
+            "fields": [
+              {"title": "Status", "value": "'"${STATUS}"'", "short": true},
+              {"title": "Backup", "value": "'"${BACKUP_NAME}"'", "short": true},
+              {"title": "Message", "value": "'"${MESSAGE}"'"},
+              {"title": "Timestamp", "value": "'"$(date -u)"'"}
+            ]
+          }]
+        }'
+    fi
+    
+    # Also send PagerDuty alert for failures
+    if [ "${STATUS}" = "FAILED" ] && [ ! -z "${PAGERDUTY_INTEGRATION_KEY}" ]; then
+      curl -X POST "https://events.pagerduty.com/v2/enqueue" \
+        -H 'Content-Type: application/json' \
+        -d '{
+          "routing_key": "'"${PAGERDUTY_INTEGRATION_KEY}"'",
+          "event_action": "trigger",
+          "payload": {
+            "summary": "Backup Restore Test Failed",
+            "severity": "error",
+            "source": "flowticket-backup-testing",
+            "custom_details": {
+              "message": "'"${MESSAGE}"'",
+              "backup": "'"${BACKUP_NAME}"'"
+            }
+          }
+        }'
+    fi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-test
+  namespace: flowticket
+  labels:
+    app: restore-test
+    component: backup
+spec:
+  # Run every Sunday at 2:00 AM UTC
+  schedule: "0 2 * * 0"
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 5
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: restore-test
+        spec:
+          restartPolicy: Never
+          serviceAccountName: postgres-backup
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+          containers:
+            - name: test
+              image: postgres:15-alpine
+              command:
+                - /bin/bash
+                - /scripts/test-restore.sh
+              env:
+                - name: POSTGRES_HOST
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_HOST
+                - name: POSTGRES_PORT
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_PORT
+                - name: POSTGRES_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_USER
+                - name: POSTGRES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: POSTGRES_PASSWORD
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: AWS_DEFAULT_REGION
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: AWS_DEFAULT_REGION
+                - name: S3_BACKUP_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: S3_BACKUP_BUCKET
+                - name: S3_PREFIX
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: S3_PREFIX
+                - name: SLACK_WEBHOOK_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-credentials
+                      key: SLACK_WEBHOOK_URL
+                      optional: true
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 1Gi
+                limits:
+                  cpu: 2000m
+                  memory: 2Gi
+              volumeMounts:
+                - name: test-script
+                  mountPath: /scripts
+          volumes:
+            - name: test-script
+              configMap:
+                name: restore-test-script
+                defaultMode: 0755

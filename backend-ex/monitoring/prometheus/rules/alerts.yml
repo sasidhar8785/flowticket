@@ -1,0 +1,275 @@
+# FlowTicket Enterprise - Alert Rules
+# Infrastructure and platform-wide alerting. Per-service and business rules: flowticket.rules.yml (same directory).
+#
+# Keep this file and backend-ex/monitoring/rules/alerts.yml identical (`npm run check:monitoring` enforces it).
+# Metric and label names are verified against the services' declared metrics by that script. The exporter-based rules
+# (node_*, pg_*, redis_*) need the exporters of the monitoring compose profile (node-exporter, postgres-exporter,
+# redis-exporter); without them these rules have no data and never fire.
+
+groups:
+  # ============================================
+  # SERVICE AVAILABILITY ALERTS
+  # ============================================
+  - name: service_availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="flowticket"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.service_name }} is down"
+          description: "Service {{ $labels.service_name }} ({{ $labels.instance }}) has been down for more than 1 minute."
+          runbook: "docs/DEPLOYMENT.md, section Monitoring and alerts"
+
+      - alert: HighServiceRestarts
+        expr: changes(process_start_time_seconds{job="flowticket"}[1h]) > 5
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.service_name }} restarting frequently"
+          description: "Service {{ $labels.service_name }} ({{ $labels.instance }}) has restarted {{ $value }} times in the last hour."
+
+      - alert: ServiceUnhealthy
+        expr: count(up{job="flowticket"} == 1) < 25
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Multiple services unhealthy"
+          description: "Only {{ $value }} services are healthy. Expected at least 25 of the 31 services."
+
+  # ============================================
+  # PERFORMANCE ALERTS
+  # ============================================
+  - name: performance_alerts
+    rules:
+      - alert: HighRequestLatency
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="flowticket"}[5m])) by (le, instance)) > 2
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High latency on {{ $labels.instance }}"
+          description: "95th percentile latency is {{ $value }}s on {{ $labels.instance }}."
+
+      - alert: HighErrorRate
+        expr: sum(rate(http_requests_total{job="flowticket",status_code=~"5.."}[5m])) / sum(rate(http_requests_total{job="flowticket"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value | humanizePercentage }} across services."
+
+      - alert: HighRequestRate
+        expr: sum(rate(http_requests_total{job="flowticket"}[5m])) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Unusually high request rate"
+          description: "Request rate is {{ $value }} requests/second."
+
+  # ============================================
+  # RESOURCE ALERTS
+  # ============================================
+  - name: resource_alerts
+    rules:
+      - alert: HighMemoryUsage
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is {{ $value | humanizePercentage }}."
+
+      - alert: HighCPUUsage
+        expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+          team: infrastructure
+        annotations:
+          summary: "High CPU usage"
+          description: "CPU usage is {{ $value }}%."
+
+      - alert: DiskSpaceLow
+        # Real disks only (not tmpfs, overlay, network or shared-folder mounts), worst mount per device. Not tied to
+        # mountpoint="/": inside Docker Desktop / OrbStack the VM's disk is mounted under /var/lib/docker, not at /.
+        expr: |
+          min by (instance, device, fstype) (
+            node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|fuse.*|virtiofs|nsfs|rootfs|autofs|cgroup.*"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay|squashfs|fuse.*|virtiofs|nsfs|rootfs|autofs|cgroup.*"}
+          ) < 0.15
+        for: 5m
+        labels:
+          severity: critical
+          team: infrastructure
+        annotations:
+          summary: "Low disk space"
+          description: "Disk {{ $labels.device }} ({{ $labels.fstype }}) has only {{ $value | humanizePercentage }} space available."
+
+  # ============================================
+  # DATABASE ALERTS
+  # ============================================
+  - name: database_alerts
+    rules:
+      - alert: PostgreSQLDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: database
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "PostgreSQL database is not responding."
+
+      - alert: PostgreSQLHighConnections
+        expr: pg_stat_activity_count > 80
+        for: 5m
+        labels:
+          severity: warning
+          team: database
+        annotations:
+          summary: "High PostgreSQL connections"
+          description: "PostgreSQL has {{ $value }} active connections."
+
+      - alert: PostgreSQLSlowQueries
+        expr: pg_stat_activity_max_tx_duration > 60
+        for: 5m
+        labels:
+          severity: warning
+          team: database
+        annotations:
+          summary: "Slow PostgreSQL queries"
+          description: "Longest running transaction is {{ $value }}s."
+
+  # ============================================
+  # REDIS ALERTS
+  # ============================================
+  - name: redis_alerts
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: cache
+        annotations:
+          summary: "Redis is down"
+          description: "Redis cache is not responding."
+
+      - alert: RedisHighMemory
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: cache
+        annotations:
+          summary: "Redis high memory usage"
+          description: "Redis memory usage is {{ $value | humanizePercentage }}."
+
+      - alert: RedisHighKeyEviction
+        expr: rate(redis_evicted_keys_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: cache
+        annotations:
+          summary: "High Redis key eviction"
+          description: "Redis is evicting {{ $value }} keys per second."
+
+  # ============================================
+  # SECURITY ALERTS
+  # ============================================
+  - name: security_alerts
+    rules:
+      - alert: HighAuthFailures
+        expr: 60 * sum(rate(auth_attempts_total{result=~"failure|mfa_failed|locked"}[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "High authentication failure rate"
+          description: "{{ $value | printf \"%.0f\" }} failed or blocked sign-in attempts per minute (wrong password, wrong two-step code or refused by the failure limit; threshold 30 per minute)."
+
+      - alert: ZeroTrustGatewayDown
+        expr: up{job="flowticket", service_name="zero-trust-gateway"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "Zero Trust Gateway is down"
+          description: "Security gateway is not responding."
+
+  # ============================================
+  # SLA ALERTS
+  # ============================================
+  - name: sla_alerts
+    rules:
+      - alert: SLAServiceDown
+        expr: up{job="flowticket", service_name="sla-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "SLA Service is down"
+          description: "SLA monitoring service is not responding."
+
+      - alert: AvailabilitySLABreach
+        expr: (sum(rate(http_requests_total{job="flowticket",status_code!~"5.."}[24h])) / sum(rate(http_requests_total{job="flowticket"}[24h]))) < 0.999
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Availability SLA breach risk"
+          description: "24h availability is {{ $value | humanizePercentage }}, below 99.9% SLA."
+
+  # ============================================
+  # OBSERVABILITY STACK ALERTS
+  # ============================================
+  - name: observability_alerts
+    rules:
+      - alert: PrometheusHighMemory
+        expr: process_resident_memory_bytes{job="prometheus"} > 2147483648
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Prometheus high memory"
+          description: "Prometheus memory usage is {{ $value | humanize }}."
+
+      - alert: LokiDown
+        expr: up{job="loki"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Loki is down"
+          description: "Log aggregation service is not responding."
+
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Alertmanager is down"
+          description: "Alert routing service is not responding."

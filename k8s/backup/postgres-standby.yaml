@@ -1,0 +1,255 @@
+---
+# PostgreSQL Standby (Read Replica) for Disaster Recovery
+# Deployed in secondary region (us-west-2)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-standby-config
+  namespace: flowticket
+data:
+  # Standby configuration
+  standby.signal: |
+    # This file signals that the server should start as a standby
+  
+  postgresql-standby.conf: |
+    # Standby server configuration
+    primary_conninfo = 'host=postgres.flowticket.svc.cluster.local port=5432 user=replicator password=${REPLICATION_PASSWORD} application_name=standby'
+    primary_slot_name = 'standby_slot'
+    restore_command = '/scripts/restore_wal.sh %f %p'
+    
+    # Hot standby (read-only queries)
+    hot_standby = on
+    max_standby_streaming_delay = 30s
+    max_standby_archive_delay = 60s
+    
+    # Promote settings
+    promote_trigger_file = '/tmp/promote.trigger'
+    
+    # Recovery target (for PITR)
+    # recovery_target_time = '2025-10-01 12:00:00'
+    # recovery_target_xid = '12345'
+    # recovery_target = 'immediate'
+  
+  # Promotion script (promote standby to primary)
+  promote.sh: |
+    #!/bin/bash
+    set -e
+    
+    echo "====================================="
+    echo "PROMOTING STANDBY TO PRIMARY"
+    echo "====================================="
+    echo "Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    
+    # Create trigger file
+    touch /tmp/promote.trigger
+    
+    # Wait for promotion
+    echo "Waiting for promotion to complete..."
+    sleep 5
+    
+    # Verify promotion
+    if pg_is_in_recovery; then
+      echo "ERROR: Promotion failed, server still in recovery mode"
+      exit 1
+    else
+      echo "SUCCESS: Server promoted to primary"
+      
+      # Send notification
+      if [ ! -z "${SLACK_WEBHOOK_URL}" ]; then
+        curl -X POST "${SLACK_WEBHOOK_URL}" \
+          -H 'Content-Type: application/json' \
+          -d '{
+            "text": "🚨 DISASTER RECOVERY: PostgreSQL Standby Promoted to Primary",
+            "attachments": [{
+              "color": "warning",
+              "fields": [
+                {"title": "Timestamp", "value": "'"$(date -u)"'"},
+                {"title": "Status", "value": "Primary database now running in secondary region"}
+              ]
+            }]
+          }'
+      fi
+      
+      exit 0
+    fi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-standby
+  namespace: flowticket
+  labels:
+    app: postgres-standby
+    role: standby
+spec:
+  serviceName: postgres-standby
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-standby
+  template:
+    metadata:
+      labels:
+        app: postgres-standby
+        role: standby
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      initContainers:
+        # Restore from latest backup before starting standby
+        - name: restore-backup
+          image: postgres:15-alpine
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -e
+              
+              echo "Restoring from latest backup..."
+              
+              # Download latest backup from S3
+              LATEST_BACKUP=$(aws s3 ls s3://${S3_BACKUP_BUCKET}/${S3_PREFIX}/ | grep flowticket_backup | tail -1 | awk '{print $4}')
+              
+              if [ -z "$LATEST_BACKUP" ]; then
+                echo "ERROR: No backups found in S3"
+                exit 1
+              fi
+              
+              echo "Restoring backup: ${LATEST_BACKUP}"
+              
+              # Download and extract backup
+              aws s3 sync "s3://${S3_BACKUP_BUCKET}/${S3_PREFIX}/${LATEST_BACKUP}/" /tmp/backup/
+              
+              # Restore using pg_basebackup format
+              cd /tmp/backup
+              tar -xzf base.tar.gz -C /var/lib/postgresql/data
+              
+              # Create standby.signal file
+              touch /var/lib/postgresql/data/standby.signal
+              
+              # Copy standby configuration
+              cp /config/postgresql-standby.conf /var/lib/postgresql/data/postgresql.auto.conf
+              
+              echo "Backup restored successfully"
+          env:
+            - name: S3_BACKUP_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: S3_BACKUP_BUCKET
+            - name: S3_PREFIX
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: S3_PREFIX
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: backup-credentials
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_DEFAULT_REGION
+              value: "us-west-2"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: standby-config
+              mountPath: /config
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: database-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: database-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: database-secret
+                  key: POSTGRES_DB
+            - name: REPLICATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-replication
+                  key: REPLICATION_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data
+          ports:
+            - name: postgres
+              containerPort: 5432
+          resources:
+            requests:
+              cpu: 1000m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: standby-config
+              mountPath: /config
+            - name: wal-scripts
+              mountPath: /scripts
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - pg_isready -U ${POSTGRES_USER}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - pg_isready -U ${POSTGRES_USER}
+            initialDelaySeconds: 30
+            periodSeconds: 5
+      volumes:
+        - name: standby-config
+          configMap:
+            name: postgres-standby-config
+        - name: wal-scripts
+          configMap:
+            name: postgres-wal-archiving
+            defaultMode: 0755
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-standby
+  namespace: flowticket
+  labels:
+    app: postgres-standby
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  selector:
+    app: postgres-standby

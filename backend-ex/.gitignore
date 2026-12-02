@@ -1,0 +1,21 @@
+# Runtime / generated output (backend-ex)
+node_modules/
+dist/
+logs/
+*.log
+*.pid
+microservices/**/logs/
+microservices/**/node_modules/
+coverage/
+
+# User uploads (keep the directory only)
+uploads/*
+!uploads/.gitkeep
+
+# Local environment (copy .env.example -> .env)
+.env
+.env.local
+.env.*.local
+monitoring/.env
+monitoring/.env.elastic
+.DS_Store

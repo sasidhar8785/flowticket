@@ -1,0 +1,48 @@
+# ==============================================================================
+# Filebeat Configuration - Centralized Log Collection
+# ==============================================================================
+
+filebeat.inputs:
+
+# FlowTicket Service Logs
+- type: log
+  enabled: true
+  paths:
+    - /app/logs/*.log
+  fields:
+    service.project: flowticket
+  fields_under_root: true
+
+# Docker Container Logs
+- type: container
+  enabled: true
+  paths:
+    - /var/lib/docker/containers/*/*.log
+
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      hints.enabled: true
+
+# Output
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.kibana:
+  host: "http://kibana:5601"
+  username: "elastic"
+  password: "${ELASTIC_PASSWORD}"
+
+setup.dashboards.enabled: true
+
+processors:
+  - add_docker_metadata: ~
+  - add_host_metadata: ~
+  - decode_json_fields:
+      fields: ["message"]
+      process_array: false
+      max_depth: 2
+      target: ""
+      overwrite_keys: true

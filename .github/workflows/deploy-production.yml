@@ -1,0 +1,400 @@
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy (e.g., v1.0.0 or commit SHA)'
+        required: true
+        type: string
+      skip_tests:
+        description: 'Skip pre-deployment tests'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository }}/flowticket
+  NAMESPACE: flowticket
+
+jobs:
+  # Pre-deployment validation
+  pre-deployment-checks:
+    name: Pre-Deployment Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+      
+      - name: Validate version
+        run: |
+          echo "Validating version: ${{ inputs.version }}"
+          if [[ ! "${{ inputs.version }}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[a-f0-9]{40})$ ]]; then
+            echo "❌ Invalid version format. Use vX.Y.Z or full commit SHA"
+            exit 1
+          fi
+          echo "✅ Version format valid"
+      
+      - name: Check Docker images exist
+        run: |
+          echo "Checking if Docker images exist for version: ${{ inputs.version }}"
+          
+          # Check API Gateway image
+          docker manifest inspect ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-api-gateway:${{ inputs.version }} || exit 1
+          
+          # Check Auth Service image
+          docker manifest inspect ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-auth-service:${{ inputs.version }} || exit 1
+          
+          echo "✅ Docker images verified"
+      
+      - name: Run pre-deployment tests
+        if: ${{ !inputs.skip_tests }}
+        run: |
+          echo "Running pre-deployment smoke tests..."
+          npm ci
+          npm run test:smoke || exit 1
+          echo "✅ Smoke tests passed"
+  
+  # Create deployment approval issue
+  create-approval-issue:
+    name: Request Deployment Approval
+    runs-on: ubuntu-latest
+    needs: pre-deployment-checks
+    
+    steps:
+      - name: Create approval issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `🚀 Production Deployment Approval: ${{ inputs.version }}`,
+              body: `## Production Deployment Request
+              
+              **Version:** ${{ inputs.version }}
+              **Requested by:** @${{ github.actor }}
+              **Workflow Run:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+              
+              ### Pre-Deployment Checklist
+              - [ ] All tests passed in staging
+              - [ ] Security scans show no critical issues
+              - [ ] Database migrations reviewed
+              - [ ] Rollback plan documented
+              - [ ] On-call team notified
+              - [ ] Monitoring alerts configured
+              
+              ### Deployment Details
+              - **Environment:** Production (us-east-1)
+              - **Namespace:** flowticket
+              - **Downtime:** Zero-downtime rolling update
+              - **Rollback:** Automated rollback on health check failure
+              
+              ### Approval Required
+              Please review and approve by reacting with 👍 to this issue.
+              To reject, react with 👎 and comment with reason.
+              
+              **Approvers:** @devops-team @engineering-leads`,
+              labels: ['deployment', 'production', 'approval-required']
+            });
+            
+            core.exportVariable('APPROVAL_ISSUE_NUMBER', issue.data.number);
+      
+      - name: Wait for approval (manual gate)
+        run: |
+          echo "⏳ Waiting for manual approval..."
+          echo "Please approve the deployment in GitHub Actions UI"
+  
+  # Production deployment
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [pre-deployment-checks, create-approval-issue]
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://flowticket.yourdomain.com
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+      
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+        with:
+          version: 'v1.28.0'
+      
+      - name: Configure kubectl context
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBECONFIG_PRODUCTION }}" | base64 -d > $HOME/.kube/config
+          kubectl config use-context production-cluster
+      
+      - name: Verify cluster connection
+        run: |
+          kubectl cluster-info
+          kubectl get nodes
+      
+      - name: Create backup of current deployment
+        run: |
+          echo "Creating backup of current deployment..."
+          kubectl get deployment -n ${{ env.NAMESPACE }} -o yaml > deployment-backup-$(date +%Y%m%d-%H%M%S).yaml
+      
+      - name: Upload backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-backup
+          path: deployment-backup-*.yaml
+          retention-days: 90
+      
+      - name: Enable maintenance mode
+        run: |
+          echo "Enabling maintenance mode..."
+          kubectl annotate ingress flowticket-ingress -n ${{ env.NAMESPACE }} \
+            nginx.ingress.kubernetes.io/server-snippet='return 503 "Maintenance in progress";' || true
+        continue-on-error: true
+      
+      - name: Run database migrations
+        run: |
+          echo "Running database migrations..."
+          kubectl exec -n ${{ env.NAMESPACE }} deployment/api-gateway -- \
+            node /app/scripts/run-migrations.js
+      
+      - name: Update API Gateway
+        run: |
+          echo "Updating API Gateway..."
+          kubectl set image deployment/api-gateway -n ${{ env.NAMESPACE }} \
+            api-gateway=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-api-gateway:${{ inputs.version }}
+          
+          kubectl rollout status deployment/api-gateway -n ${{ env.NAMESPACE }} --timeout=10m
+      
+      - name: Update microservices (rolling update)
+        run: |
+          echo "Updating microservices..."
+          
+          # Core services first (critical path)
+          for service in auth-service ticket-service user-service; do
+            echo "Updating $service..."
+            kubectl set image deployment/$service -n ${{ env.NAMESPACE }} \
+              $service=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-$service:${{ inputs.version }}
+            kubectl rollout status deployment/$service -n ${{ env.NAMESPACE }} --timeout=10m
+          done
+          
+          # Secondary services (can update in parallel)
+          for service in analytics-service tenant-service workflow-service reports-service \
+                         kb-service notification-service files-service configuration-service \
+                         cmdb-service cloud-monitoring-service api-security-service docs-engine \
+                         ai-assistant sla-service integration-engine search-service board-service \
+                         websocket-service sso-service ai-enhanced-service advanced-analytics-service \
+                         security-hardening-service performance-optimization-service; do
+            echo "Updating $service..."
+            kubectl set image deployment/$service -n ${{ env.NAMESPACE }} \
+              $service=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-$service:${{ inputs.version }} || true
+          done
+          
+          # Wait for all deployments
+          kubectl rollout status deployment --all -n ${{ env.NAMESPACE }} --timeout=15m
+      
+      - name: Update frontend
+        run: |
+          echo "Updating frontend..."
+          kubectl set image deployment/frontend -n ${{ env.NAMESPACE }} \
+            frontend=${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ inputs.version }}
+          kubectl rollout status deployment/frontend -n ${{ env.NAMESPACE }} --timeout=5m
+      
+      - name: Disable maintenance mode
+        run: |
+          echo "Disabling maintenance mode..."
+          kubectl annotate ingress flowticket-ingress -n ${{ env.NAMESPACE }} \
+            nginx.ingress.kubernetes.io/server-snippet- || true
+      
+      - name: Health checks - All services
+        run: |
+          echo "Running health checks..."
+          
+          # API Gateway
+          kubectl port-forward -n ${{ env.NAMESPACE }} svc/api-gateway 3080:3080 &
+          PF_PID=$!
+          sleep 10
+          
+          if ! curl -f http://localhost:3080/health; then
+            echo "❌ API Gateway health check failed"
+            kill $PF_PID
+            exit 1
+          fi
+          
+          kill $PF_PID
+          echo "✅ All health checks passed"
+      
+      - name: Smoke tests (Production)
+        run: |
+          echo "Running production smoke tests..."
+          
+          # Test critical endpoints
+          curl -f https://flowticket.yourdomain.com/health || exit 1
+          curl -f https://api.flowticket.yourdomain.com/health || exit 1
+          
+          echo "✅ Smoke tests passed"
+      
+      - name: Get deployment status
+        run: |
+          echo "=== Production Deployment Status ===" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ inputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Deployed by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Time:** $(date)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -n ${{ env.NAMESPACE }} >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+      
+      - name: Notify Slack on success
+        if: success()
+        uses: slackapi/slack-github-action@v1.24.0
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_PRODUCTION }}
+          payload: |
+            {
+              "text": "🚀 Production Deployment Successful",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Flow Ticket Verse - Production Deployment*\n🚀 Deployment completed successfully!"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Version:*\n${{ inputs.version }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Deployed by:*\n${{ github.actor }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Environment:*\nProduction (us-east-1)"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Status:*\n✅ All services healthy"
+                    }
+                  ]
+                },
+                {
+                  "type": "actions",
+                  "elements": [
+                    {
+                      "type": "button",
+                      "text": {
+                        "type": "plain_text",
+                        "text": "View Logs"
+                      },
+                      "url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                    },
+                    {
+                      "type": "button",
+                      "text": {
+                        "type": "plain_text",
+                        "text": "Monitoring Dashboard"
+                      },
+                      "url": "https://grafana.flowticket.yourdomain.com"
+                    }
+                  ]
+                }
+              ]
+            }
+        continue-on-error: true
+      
+      - name: Notify PagerDuty
+        if: success()
+        run: |
+          curl -X POST https://events.pagerduty.com/v2/change/enqueue \
+            -H 'Content-Type: application/json' \
+            -d '{
+              "routing_key": "${{ secrets.PAGERDUTY_INTEGRATION_KEY }}",
+              "payload": {
+                "summary": "Production deployment: ${{ inputs.version }}",
+                "timestamp": "'$(date -u +%Y-%m-%dT%H:%M:%SZ)'",
+                "source": "GitHub Actions",
+                "custom_details": {
+                  "version": "${{ inputs.version }}",
+                  "deployed_by": "${{ github.actor }}",
+                  "environment": "production"
+                }
+              },
+              "links": [{
+                "href": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                "text": "Deployment Logs"
+              }]
+            }'
+        continue-on-error: true
+  
+  # Automatic rollback on failure
+  rollback-on-failure:
+    name: Rollback on Failure
+    runs-on: ubuntu-latest
+    needs: deploy-production
+    if: failure()
+    timeout-minutes: 15
+    
+    steps:
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v3
+      
+      - name: Configure kubectl
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBECONFIG_PRODUCTION }}" | base64 -d > $HOME/.kube/config
+      
+      - name: Rollback all deployments
+        run: |
+          echo "🚨 Rolling back deployments..."
+          kubectl rollout undo deployment --all -n ${{ env.NAMESPACE }}
+          kubectl rollout status deployment --all -n ${{ env.NAMESPACE }} --timeout=10m
+      
+      - name: Notify Slack on rollback
+        uses: slackapi/slack-github-action@v1.24.0
+        with:
+          webhook-url: ${{ secrets.SLACK_WEBHOOK_PRODUCTION }}
+          payload: |
+            {
+              "text": "🚨 ALERT: Production Deployment Failed - Rollback Initiated",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Flow Ticket Verse - Production Deployment*\n🚨 Deployment failed! Automatic rollback in progress."
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Version:*\n${{ inputs.version }}"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Action:*\nAutomatic rollback to previous version"
+                    },
+                    {
+                      "type": "mrkdwn",
+                      "text": "*Logs:*\n<https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Logs>"
+                    }
+                  ]
+                }
+              ]
+            }

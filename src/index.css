@@ -1,0 +1,562 @@
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Light Theme - Default */
+  :root,
+  .light {
+    --background: 0 0% 100%;
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    --primary: 221.2 83.2% 53.3%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 221.2 83.2% 53.3%;
+
+    --radius: 0.75rem;
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222.2 84% 4.9%;
+    --sidebar-primary: 210 40% 96%;
+    --sidebar-primary-foreground: 222.2 47.4% 11.2%;
+    --sidebar-accent: 221.2 83.2% 53.3%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 214.3 31.8% 91.4%;
+    --sidebar-ring: 221.2 83.2% 53.3%;
+  }
+
+  /* Dark Theme */
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    /* white text on the accent: 4.8:1 (WCAG AA needs 4.5:1) */
+    --primary: 221 83% 54%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 217.2 91.2% 59.8%;
+
+    --sidebar-background: 220 13% 11%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 217.2 32.6% 17.5%;
+    --sidebar-primary-foreground: 210 40% 98%;
+    --sidebar-accent: 217.2 91.2% 59.8%;
+    --sidebar-accent-foreground: 222.2 84% 4.9%;
+    --sidebar-border: 217.2 32.6% 17.5%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  /* Corporate Blue Theme */
+  .blue {
+    --background: 214 32% 97%;
+    --foreground: 214 32% 7%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 214 32% 7%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 214 32% 7%;
+
+    --primary: 214 84% 56%;
+    --primary-foreground: 214 32% 97%;
+
+    --secondary: 214 32% 95%;
+    --secondary-foreground: 214 32% 15%;
+
+    --muted: 214 32% 95%;
+    --muted-foreground: 214 16% 46%;
+
+    --accent: 214 32% 95%;
+    --accent-foreground: 214 32% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 214 32% 97%;
+
+    --border: 214 32% 90%;
+    --input: 214 32% 90%;
+    --ring: 214 84% 56%;
+
+    --sidebar-background: 214 84% 16%;
+    --sidebar-foreground: 214 32% 97%;
+    --sidebar-primary: 214 84% 26%;
+    --sidebar-primary-foreground: 214 32% 97%;
+    --sidebar-accent: 214 84% 56%;
+    --sidebar-accent-foreground: 214 84% 16%;
+    --sidebar-border: 214 84% 26%;
+    --sidebar-ring: 214 84% 56%;
+  }
+
+  /* Forest Green Theme */
+  .green {
+    --background: 142 76% 97%;
+    --foreground: 142 76% 7%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 142 76% 7%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 142 76% 7%;
+
+    --primary: 142 76% 46%;
+    --primary-foreground: 142 76% 97%;
+
+    --secondary: 142 30% 95%;
+    --secondary-foreground: 142 30% 15%;
+
+    --muted: 142 30% 95%;
+    --muted-foreground: 142 15% 46%;
+
+    --accent: 142 30% 95%;
+    --accent-foreground: 142 30% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 142 76% 97%;
+
+    --border: 142 30% 90%;
+    --input: 142 30% 90%;
+    --ring: 142 76% 46%;
+
+    --sidebar-background: 142 76% 16%;
+    --sidebar-foreground: 142 76% 97%;
+    --sidebar-primary: 142 76% 26%;
+    --sidebar-primary-foreground: 142 76% 97%;
+    --sidebar-accent: 142 76% 46%;
+    --sidebar-accent-foreground: 142 76% 16%;
+    --sidebar-border: 142 76% 26%;
+    --sidebar-ring: 142 76% 46%;
+  }
+
+  /* Royal Purple Theme */
+  .purple {
+    --background: 271 100% 98%;
+    --foreground: 271 100% 8%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 271 100% 8%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 271 100% 8%;
+
+    --primary: 271 91% 65%;
+    --primary-foreground: 271 100% 98%;
+
+    --secondary: 271 32% 95%;
+    --secondary-foreground: 271 32% 15%;
+
+    --muted: 271 32% 95%;
+    --muted-foreground: 271 16% 46%;
+
+    --accent: 271 32% 95%;
+    --accent-foreground: 271 32% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 271 100% 98%;
+
+    --border: 271 32% 90%;
+    --input: 271 32% 90%;
+    --ring: 271 91% 65%;
+
+    --sidebar-background: 271 91% 18%;
+    --sidebar-foreground: 271 100% 98%;
+    --sidebar-primary: 271 91% 28%;
+    --sidebar-primary-foreground: 271 100% 98%;
+    --sidebar-accent: 271 91% 65%;
+    --sidebar-accent-foreground: 271 91% 18%;
+    --sidebar-border: 271 91% 28%;
+    --sidebar-ring: 271 91% 65%;
+  }
+
+  /* Energy Orange Theme */
+  .orange {
+    --background: 24 100% 97%;
+    --foreground: 24 100% 7%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 24 100% 7%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 24 100% 7%;
+
+    --primary: 24 100% 56%;
+    --primary-foreground: 24 100% 97%;
+
+    --secondary: 24 30% 95%;
+    --secondary-foreground: 24 30% 15%;
+
+    --muted: 24 30% 95%;
+    --muted-foreground: 24 15% 46%;
+
+    --accent: 24 30% 95%;
+    --accent-foreground: 24 30% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 24 100% 97%;
+
+    --border: 24 30% 90%;
+    --input: 24 30% 90%;
+    --ring: 24 100% 56%;
+
+    --sidebar-background: 24 100% 16%;
+    --sidebar-foreground: 24 100% 97%;
+    --sidebar-primary: 24 100% 26%;
+    --sidebar-primary-foreground: 24 100% 97%;
+    --sidebar-accent: 24 100% 56%;
+    --sidebar-accent-foreground: 24 100% 16%;
+    --sidebar-border: 24 100% 26%;
+    --sidebar-ring: 24 100% 56%;
+  }
+
+  /* Neutral Gray Theme */
+  .neutral {
+    --background: 0 0% 98%;
+    --foreground: 0 0% 8%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 8%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 8%;
+
+    --primary: 0 0% 35%;
+    --primary-foreground: 0 0% 98%;
+
+    --secondary: 0 0% 96%;
+    --secondary-foreground: 0 0% 15%;
+
+    --muted: 0 0% 96%;
+    --muted-foreground: 0 0% 46%;
+
+    --accent: 0 0% 96%;
+    --accent-foreground: 0 0% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 98%;
+
+    --border: 0 0% 91%;
+    --input: 0 0% 91%;
+    --ring: 0 0% 35%;
+
+    --sidebar-background: 0 0% 16%;
+    --sidebar-foreground: 0 0% 98%;
+    --sidebar-primary: 0 0% 26%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 0 0% 56%;
+    --sidebar-accent-foreground: 0 0% 16%;
+    --sidebar-border: 0 0% 26%;
+    --sidebar-ring: 0 0% 56%;
+  }
+
+  /* Slate Blue Theme */
+  .slate {
+    --background: 215 28% 97%;
+    --foreground: 215 28% 7%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 215 28% 7%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 28% 7%;
+
+    --primary: 215 84% 56%;
+    --primary-foreground: 215 28% 97%;
+
+    --secondary: 215 28% 95%;
+    --secondary-foreground: 215 28% 15%;
+
+    --muted: 215 28% 95%;
+    --muted-foreground: 215 14% 46%;
+
+    --accent: 215 28% 95%;
+    --accent-foreground: 215 28% 15%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 215 28% 97%;
+
+    --border: 215 28% 90%;
+    --input: 215 28% 90%;
+    --ring: 215 84% 56%;
+
+    --sidebar-background: 215 28% 14%;
+    --sidebar-foreground: 215 28% 97%;
+    --sidebar-primary: 215 28% 24%;
+    --sidebar-primary-foreground: 215 28% 97%;
+    --sidebar-accent: 215 84% 56%;
+    --sidebar-accent-foreground: 215 28% 14%;
+    --sidebar-border: 215 28% 24%;
+    --sidebar-ring: 215 84% 56%;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    /* white text on the accent: 4.8:1 (WCAG AA needs 4.5:1) */
+    --primary: 221 83% 54%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217 91% 30%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+    
+    --sidebar-background: 217 30% 20%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 217 91% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 217 30% 30%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 217 30% 30%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+}
+
+.animate-enter {
+  animation: slide-in 0.2s ease-out;
+}
+
+@layer components {
+  .dashboard-card {
+    @apply bg-card text-card-foreground rounded-xl shadow-sm p-6 border border-border;
+  }
+
+  .table-container {
+    @apply border border-border rounded-lg overflow-hidden;
+  }
+
+  .status-badge {
+    @apply px-2 py-1 rounded-full text-xs font-medium;
+  }
+
+  .status-open {
+    @apply bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300;
+  }
+
+  .status-in-progress {
+    @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300;
+  }
+
+  .status-resolved {
+    @apply bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300;
+  }
+
+  .status-closed {
+    @apply bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300;
+  }
+
+  /* Custom sidebar collapsed state styling */
+  [data-state="collapsed"] [data-sidebar="menu-button"] {
+    @apply justify-center px-2;
+  }
+  
+  [data-state="collapsed"] [data-sidebar="menu-button"] span:not(.sr-only) {
+    @apply hidden;
+  }
+}
+
+/* Rich Text Editor Styles */
+@layer components {
+  .rich-text-content {
+    @apply prose prose-slate max-w-none;
+  }
+
+  .rich-text-content h1 {
+    @apply text-2xl font-bold mb-4 mt-6;
+  }
+
+  .rich-text-content h2 {
+    @apply text-xl font-semibold mb-3 mt-5;
+  }
+
+  .rich-text-content h3 {
+    @apply text-lg font-medium mb-2 mt-4;
+  }
+
+  .rich-text-content ul {
+    @apply list-disc list-inside mb-4 space-y-1;
+  }
+
+  .rich-text-content ol {
+    @apply list-decimal list-inside mb-4 space-y-1;
+  }
+
+  .rich-text-content li {
+    @apply ml-4;
+  }
+
+  .rich-text-content p {
+    @apply mb-3 leading-relaxed;
+  }
+
+  .rich-text-content blockquote {
+    @apply border-l-4 border-gray-300 pl-4 italic text-gray-600 my-4;
+  }
+
+  .rich-text-content code {
+    @apply bg-gray-100 px-1 py-0.5 rounded text-sm font-mono;
+  }
+
+  .rich-text-content pre {
+    @apply bg-gray-100 p-4 rounded-md overflow-x-auto mb-4;
+  }
+
+  .rich-text-content pre code {
+    @apply bg-transparent p-0;
+  }
+
+  .rich-text-content strong {
+    @apply font-semibold;
+  }
+
+  .rich-text-content em {
+    @apply italic;
+  }
+
+  .rich-text-content a {
+    @apply text-blue-600 underline hover:text-blue-800;
+  }
+
+  .rich-text-content img {
+    @apply max-w-full h-auto rounded-lg border shadow-sm my-4;
+  }
+}
+
+/* Apple HIG: visible keyboard focus, and respect reduced-motion preferences */
+@layer base {
+  *:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+/* Responsive safety: a `grid` without explicit columns gets one implicit `auto` column, which grows to the widest
+   unbreakable content and pushes the page wider than the screen. Give it a shrinkable column; any `grid-cols-*`
+   utility (also with a breakpoint prefix) still wins because utilities come after the base layer. */
+@layer base {
+  /* :where() keeps the specificity at zero: a plain `.grid:not([...])` outranks `.lg:grid-cols-4` and flattened every grid */
+  :where(.grid:not([class*="grid-flow"])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* grid items default to min-width:auto and can otherwise stay wider than their track */
+  :where(.grid > *) {
+    min-width: 0;
+  }
+}
+
+/* Page width convention for screens inside the app shell (the shell itself is full width, so work screens use all of
+   a large monitor and add columns instead of floating in a centred column).
+   - page-wide: data and work screens (tables, boards, hubs, admin, settings, CMDB, workflows). No width cap.
+   - page-form: forms. Capped for line length but left-aligned with the page header, never centred.
+   - page-reading: long-form text such as an article body. Same rule, narrower measure. */
+@layer components {
+  .page-wide { width: 100%; }
+  .page-form { width: 100%; max-width: 56rem; }
+  .page-reading { width: 100%; max-width: 48rem; }
+}
+
+/* Tab lists laid out as an equal-width grid of 3 or more columns cannot fit on a phone; there they become a
+   horizontally scrollable row (the tabs keep their label and their order). */
+@media (max-width: 767px) {
+  [role="tablist"][class*=" grid-cols-3"],
+  [role="tablist"][class*=" grid-cols-4"],
+  [role="tablist"][class*=" grid-cols-5"],
+  [role="tablist"][class*=" grid-cols-6"],
+  [role="tablist"][class*=" grid-cols-7"],
+  [role="tablist"][class*=" grid-cols-8"] {
+    display: flex;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+  [role="tablist"][class*=" grid-cols-3"] > [role="tab"],
+  [role="tablist"][class*=" grid-cols-4"] > [role="tab"],
+  [role="tablist"][class*=" grid-cols-5"] > [role="tab"],
+  [role="tablist"][class*=" grid-cols-6"] > [role="tab"],
+  [role="tablist"][class*=" grid-cols-7"] > [role="tab"],
+  [role="tablist"][class*=" grid-cols-8"] > [role="tab"] {
+    flex: 1 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

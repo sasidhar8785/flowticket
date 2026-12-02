@@ -1,0 +1,14 @@
+<h1 style="margin:0 0 16px 0;font-size:22px;line-height:1.25;font-weight:600;">SLA deadline approaching</h1>
+<p style="margin:0 0 12px 0;">Hi {{user.name}},</p>
+<p style="margin:0 0 12px 0;">The SLA deadline for this ticket is coming up{{#if time_remaining}}: {{time_remaining}} left{{/if}}.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;background-color:#f5f5f7;border-radius:8px;">
+<tr><td style="padding:16px 20px;font-size:15px;line-height:1.5;color:#1d1d1f;">
+<div style="font-size:13px;color:#6e6e73;">{{ticket.id}}</div>
+<div style="font-size:17px;font-weight:600;margin:2px 0 8px 0;">{{ticket.title}}</div>
+<div style="font-size:14px;color:#3a3a3c;">{{#if ticket.status}}Status: {{statusLabel ticket.status}}{{/if}}{{#if ticket.priority}} &middot; Priority: {{priorityLabel ticket.priority}}{{/if}}{{#if ticket.assignee_name}} &middot; Assigned to {{ticket.assignee_name}}{{/if}}</div>
+{{#if ticket.sla_due_date}}<div style="font-size:14px;color:#3a3a3c;margin-top:4px;">Due {{formatDate ticket.sla_due_date 'MMM DD, YYYY at HH:mm'}}</div>{{/if}}
+</td></tr>
+</table>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 8px 0;"><tr><td style="background-color:#0071e3;border-radius:10px;">
+<a href="{{tenant.domain}}/tickets/{{ticket.id}}" style="display:inline-block;padding:12px 24px;font-size:16px;font-weight:600;line-height:20px;color:#ffffff;text-decoration:none;">Open ticket</a>
+</td></tr></table>

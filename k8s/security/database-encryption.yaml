@@ -1,0 +1,422 @@
+---
+# Database PII Encryption Job
+# One-time migration to encrypt existing PII fields with AES-256
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: encrypt-pii-migration
+  namespace: production
+  labels:
+    app: encrypt-pii-migration
+    component: security
+spec:
+  ttlSecondsAfterFinished: 86400  # Keep for 24 hours
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: encrypt-pii-migration
+    spec:
+      serviceAccountName: flowticket-app
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Wait for Vault to be ready
+        - name: wait-for-vault
+          image: curlimages/curl:8.4.0
+          command:
+            - sh
+            - -c
+            - |
+              until curl -sf https://vault.vault.svc.cluster.local:8200/v1/sys/health; do
+                echo "Waiting for Vault..."
+                sleep 5
+              done
+              echo "Vault is ready!"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: encrypt-pii
+          image: node:20-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_HOST
+              value: postgres.production.svc.cluster.local
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_DB
+              value: flowticket
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: password
+            - name: VAULT_ADDR
+              value: "https://vault.vault.svc.cluster.local:8200"
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: vault-app-token
+                  key: token
+            - name: DRY_RUN
+              value: "false"  # Set to true for testing
+          command:
+            - node
+            - -e
+            - |
+              const { Pool } = require('pg');
+              const https = require('https');
+              
+              // Configuration
+              const BATCH_SIZE = 1000;
+              const PII_FIELDS = {
+                users: ['email', 'phone', 'address'],
+                tickets: ['customer_email', 'customer_phone'],
+                audit_logs: ['user_email', 'ip_address']
+              };
+              
+              // PostgreSQL connection
+              const pool = new Pool({
+                host: process.env.POSTGRES_HOST,
+                port: process.env.POSTGRES_PORT,
+                database: process.env.POSTGRES_DB,
+                user: process.env.POSTGRES_USER,
+                password: process.env.POSTGRES_PASSWORD,
+                max: 5,
+                idleTimeoutMillis: 30000,
+                connectionTimeoutMillis: 10000,
+              });
+              
+              // Vault encryption function
+              async function encryptWithVault(plaintext) {
+                return new Promise((resolve, reject) => {
+                  const data = JSON.stringify({
+                    plaintext: Buffer.from(plaintext).toString('base64')
+                  });
+                  
+                  const options = {
+                    hostname: 'vault.vault.svc.cluster.local',
+                    port: 8200,
+                    path: '/v1/transit/encrypt/flowticket-pii',
+                    method: 'POST',
+                    headers: {
+                      'X-Vault-Token': process.env.VAULT_TOKEN,
+                      'Content-Type': 'application/json',
+                      'Content-Length': data.length
+                    },
+                    rejectUnauthorized: false  // For internal cluster communication
+                  };
+                  
+                  const req = https.request(options, (res) => {
+                    let body = '';
+                    res.on('data', (chunk) => body += chunk);
+                    res.on('end', () => {
+                      if (res.statusCode === 200) {
+                        const response = JSON.parse(body);
+                        resolve(response.data.ciphertext);
+                      } else {
+                        reject(new Error(`Vault encryption failed: ${res.statusCode} ${body}`));
+                      }
+                    });
+                  });
+                  
+                  req.on('error', reject);
+                  req.write(data);
+                  req.end();
+                });
+              }
+              
+              // Main migration function
+              async function migratePII() {
+                const client = await pool.connect();
+                let totalEncrypted = 0;
+                
+                try {
+                  console.log('Starting PII encryption migration...');
+                  console.log(`Dry run: ${process.env.DRY_RUN}`);
+                  
+                  // Add encrypted columns if they don't exist
+                  for (const [table, fields] of Object.entries(PII_FIELDS)) {
+                    console.log(`\nProcessing table: ${table}`);
+                    
+                    for (const field of fields) {
+                      const encryptedField = `${field}_encrypted`;
+                      
+                      // Add encrypted column
+                      await client.query(`
+                        ALTER TABLE ${table}
+                        ADD COLUMN IF NOT EXISTS ${encryptedField} TEXT
+                      `);
+                      console.log(`Added column: ${encryptedField}`);
+                      
+                      // Get total records to encrypt
+                      const countResult = await client.query(`
+                        SELECT COUNT(*) as count
+                        FROM ${table}
+                        WHERE ${field} IS NOT NULL
+                          AND ${field} != ''
+                          AND ${encryptedField} IS NULL
+                      `);
+                      const totalRecords = parseInt(countResult.rows[0].count);
+                      console.log(`Records to encrypt: ${totalRecords}`);
+                      
+                      if (totalRecords === 0) {
+                        console.log(`No records to encrypt for ${field}`);
+                        continue;
+                      }
+                      
+                      // Process in batches
+                      let offset = 0;
+                      while (offset < totalRecords) {
+                        const result = await client.query(`
+                          SELECT id, ${field}
+                          FROM ${table}
+                          WHERE ${field} IS NOT NULL
+                            AND ${field} != ''
+                            AND ${encryptedField} IS NULL
+                          LIMIT $1 OFFSET $2
+                        `, [BATCH_SIZE, offset]);
+                        
+                        console.log(`Processing batch: ${offset + 1} to ${Math.min(offset + BATCH_SIZE, totalRecords)}`);
+                        
+                        // Encrypt each record
+                        for (const row of result.rows) {
+                          try {
+                            const plaintext = row[field];
+                            const ciphertext = await encryptWithVault(plaintext);
+                            
+                            if (process.env.DRY_RUN !== 'true') {
+                              await client.query(`
+                                UPDATE ${table}
+                                SET ${encryptedField} = $1
+                                WHERE id = $2
+                              `, [ciphertext, row.id]);
+                            }
+                            
+                            totalEncrypted++;
+                            
+                            if (totalEncrypted % 100 === 0) {
+                              console.log(`Encrypted ${totalEncrypted} records...`);
+                            }
+                          } catch (err) {
+                            console.error(`Failed to encrypt record ${row.id}: ${err.message}`);
+                          }
+                        }
+                        
+                        offset += BATCH_SIZE;
+                      }
+                      
+                      console.log(`Completed encrypting ${field}: ${totalRecords} records`);
+                    }
+                  }
+                  
+                  console.log(`\nMigration complete! Total records encrypted: ${totalEncrypted}`);
+                  
+                  if (process.env.DRY_RUN !== 'true') {
+                    console.log('\nNext steps:');
+                    console.log('1. Verify encrypted data: SELECT id, email, email_encrypted FROM users LIMIT 10;');
+                    console.log('2. Update application code to use encrypted fields');
+                    console.log('3. After validation, drop plaintext columns:');
+                    for (const [table, fields] of Object.entries(PII_FIELDS)) {
+                      for (const field of fields) {
+                        console.log(`   ALTER TABLE ${table} DROP COLUMN ${field};`);
+                        console.log(`   ALTER TABLE ${table} RENAME COLUMN ${field}_encrypted TO ${field};`);
+                      }
+                    }
+                  } else {
+                    console.log('\nDRY RUN: No changes were made to the database.');
+                  }
+                  
+                  process.exit(0);
+                } catch (err) {
+                  console.error('Migration failed:', err);
+                  process.exit(1);
+                } finally {
+                  client.release();
+                  await pool.end();
+                }
+              }
+              
+              migratePII();
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+---
+# ConfigMap for encryption helper functions
+# To be used in microservices for encrypting/decrypting PII
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: encryption-helpers
+  namespace: production
+data:
+  encryption.js: |
+    /**
+     * PII Encryption Helpers using HashiCorp Vault Transit Engine
+     * Usage in microservices:
+     *   const { encryptPII, decryptPII } = require('./encryption');
+     *   const encrypted = await encryptPII('user@example.com');
+     *   const decrypted = await decryptPII(encrypted);
+     */
+    
+    const https = require('https');
+    
+    const VAULT_ADDR = process.env.VAULT_ADDR || 'https://vault.vault.svc.cluster.local:8200';
+    const VAULT_TOKEN = process.env.VAULT_TOKEN;
+    const TRANSIT_KEY = 'flowticket-pii';
+    
+    /**
+     * Encrypt plaintext using Vault Transit engine
+     * @param {string} plaintext - Data to encrypt
+     * @returns {Promise<string>} - Encrypted ciphertext (vault:v1:...)
+     */
+    async function encryptPII(plaintext) {
+      if (!plaintext) return null;
+      
+      return new Promise((resolve, reject) => {
+        const data = JSON.stringify({
+          plaintext: Buffer.from(plaintext).toString('base64')
+        });
+        
+        const options = {
+          hostname: new URL(VAULT_ADDR).hostname,
+          port: new URL(VAULT_ADDR).port,
+          path: `/v1/transit/encrypt/${TRANSIT_KEY}`,
+          method: 'POST',
+          headers: {
+            'X-Vault-Token': VAULT_TOKEN,
+            'Content-Type': 'application/json',
+            'Content-Length': data.length
+          },
+          rejectUnauthorized: false
+        };
+        
+        const req = https.request(options, (res) => {
+          let body = '';
+          res.on('data', (chunk) => body += chunk);
+          res.on('end', () => {
+            if (res.statusCode === 200) {
+              const response = JSON.parse(body);
+              resolve(response.data.ciphertext);
+            } else {
+              reject(new Error(`Encryption failed: ${res.statusCode} ${body}`));
+            }
+          });
+        });
+        
+        req.on('error', reject);
+        req.write(data);
+        req.end();
+      });
+    }
+    
+    /**
+     * Decrypt ciphertext using Vault Transit engine
+     * @param {string} ciphertext - Encrypted data (vault:v1:...)
+     * @returns {Promise<string>} - Decrypted plaintext
+     */
+    async function decryptPII(ciphertext) {
+      if (!ciphertext) return null;
+      
+      return new Promise((resolve, reject) => {
+        const data = JSON.stringify({ ciphertext });
+        
+        const options = {
+          hostname: new URL(VAULT_ADDR).hostname,
+          port: new URL(VAULT_ADDR).port,
+          path: `/v1/transit/decrypt/${TRANSIT_KEY}`,
+          method: 'POST',
+          headers: {
+            'X-Vault-Token': VAULT_TOKEN,
+            'Content-Type': 'application/json',
+            'Content-Length': data.length
+          },
+          rejectUnauthorized: false
+        };
+        
+        const req = https.request(options, (res) => {
+          let body = '';
+          res.on('data', (chunk) => body += chunk);
+          res.on('end', () => {
+            if (res.statusCode === 200) {
+              const response = JSON.parse(body);
+              const plaintext = Buffer.from(response.data.plaintext, 'base64').toString('utf8');
+              resolve(plaintext);
+            } else {
+              reject(new Error(`Decryption failed: ${res.statusCode} ${body}`));
+            }
+          });
+        });
+        
+        req.on('error', reject);
+        req.write(data);
+        req.end();
+      });
+    }
+    
+    /**
+     * Encrypt multiple fields in an object
+     * @param {Object} obj - Object with plaintext fields
+     * @param {Array<string>} fields - Fields to encrypt
+     * @returns {Promise<Object>} - Object with encrypted fields
+     */
+    async function encryptFields(obj, fields) {
+      const encrypted = { ...obj };
+      
+      for (const field of fields) {
+        if (obj[field]) {
+          encrypted[field] = await encryptPII(obj[field]);
+        }
+      }
+      
+      return encrypted;
+    }
+    
+    /**
+     * Decrypt multiple fields in an object
+     * @param {Object} obj - Object with encrypted fields
+     * @param {Array<string>} fields - Fields to decrypt
+     * @returns {Promise<Object>} - Object with decrypted fields
+     */
+    async function decryptFields(obj, fields) {
+      const decrypted = { ...obj };
+      
+      for (const field of fields) {
+        if (obj[field]) {
+          decrypted[field] = await decryptPII(obj[field]);
+        }
+      }
+      
+      return decrypted;
+    }
+    
+    module.exports = {
+      encryptPII,
+      decryptPII,
+      encryptFields,
+      decryptFields
+    };

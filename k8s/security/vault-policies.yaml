@@ -1,0 +1,300 @@
+---
+# Vault Policies ConfigMap
+# Defines access policies for different services and roles
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-policies
+  namespace: vault
+data:
+  # Policy for FlowTicket application services
+  flowticket-app-policy.hcl: |
+    # Database credentials access
+    path "database/creds/flowticket-app" {
+      capabilities = ["read"]
+    }
+    
+    # Redis credentials access
+    path "database/creds/flowticket-redis" {
+      capabilities = ["read"]
+    }
+    
+    # Application secrets (JWT, API keys)
+    path "secret/data/flowticket/app/*" {
+      capabilities = ["read"]
+    }
+    
+    # Encryption as a service
+    path "transit/encrypt/flowticket-pii" {
+      capabilities = ["update"]
+    }
+    
+    path "transit/decrypt/flowticket-pii" {
+      capabilities = ["update"]
+    }
+    
+    # PKI for TLS certificates
+    path "pki/issue/flowticket-dot-com" {
+      capabilities = ["create", "update"]
+    }
+  
+  # Policy for admin operations
+  flowticket-admin-policy.hcl: |
+    # Full access to application secrets
+    path "secret/data/flowticket/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+    
+    path "secret/metadata/flowticket/*" {
+      capabilities = ["list", "read"]
+    }
+    
+    # Database role management
+    path "database/roles/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+    
+    # Transit key management
+    path "transit/keys/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+    
+    # PKI management
+    path "pki/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+    
+    # Auth method management
+    path "auth/kubernetes/role/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+    
+    # Policy management
+    path "sys/policies/acl/*" {
+      capabilities = ["create", "read", "update", "delete", "list"]
+    }
+  
+  # Policy for monitoring services
+  flowticket-monitoring-policy.hcl: |
+    # Read-only access to metrics
+    path "sys/metrics" {
+      capabilities = ["read"]
+    }
+    
+    # Read-only access to health status
+    path "sys/health" {
+      capabilities = ["read"]
+    }
+    
+    # Read-only access to audit logs
+    path "sys/audit" {
+      capabilities = ["read", "list"]
+    }
+  
+  # Policy for backup services
+  flowticket-backup-policy.hcl: |
+    # Access to database credentials for backups
+    path "database/creds/flowticket-backup" {
+      capabilities = ["read"]
+    }
+    
+    # Access to S3 credentials
+    path "aws/creds/flowticket-backup" {
+      capabilities = ["read"]
+    }
+    
+    # Read backup encryption keys
+    path "transit/decrypt/flowticket-backup" {
+      capabilities = ["update"]
+    }
+    
+    path "transit/encrypt/flowticket-backup" {
+      capabilities = ["update"]
+    }
+  
+  # Policy for CI/CD pipelines
+  flowticket-cicd-policy.hcl: |
+    # Read application secrets for deployments
+    path "secret/data/flowticket/app/*" {
+      capabilities = ["read"]
+    }
+    
+    # Issue short-lived database credentials
+    path "database/creds/flowticket-migration" {
+      capabilities = ["read"]
+    }
+    
+    # Issue TLS certificates for deployments
+    path "pki/issue/flowticket-dot-com" {
+      capabilities = ["create", "update"]
+    }
+---
+# Vault Initialization Job
+# One-time job to initialize Vault and apply policies
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vault-init
+  namespace: vault
+spec:
+  ttlSecondsAfterFinished: 86400  # Keep for 24 hours
+  template:
+    metadata:
+      labels:
+        app: vault-init
+    spec:
+      serviceAccountName: vault
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vault-init
+          image: hashicorp/vault:1.15.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: VAULT_ADDR
+              value: "https://vault.vault.svc.cluster.local:8200"
+            - name: VAULT_SKIP_VERIFY
+              value: "false"
+            - name: VAULT_CACERT
+              value: "/vault/tls/ca.crt"
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              echo "Waiting for Vault to be ready..."
+              until vault status; do
+                echo "Vault not ready, waiting..."
+                sleep 5
+              done
+              
+              echo "Checking if Vault is initialized..."
+              if vault status | grep -q "Initialized.*false"; then
+                echo "Initializing Vault..."
+                vault operator init -key-shares=5 -key-threshold=3 -format=json > /tmp/vault-init.json
+                
+                echo "Vault initialized. Root token and unseal keys saved."
+                echo "CRITICAL: Store the contents of /tmp/vault-init.json securely!"
+                echo "This is your ONLY chance to retrieve the root token and unseal keys."
+                
+                # Create Kubernetes secret with init data (for recovery purposes)
+                kubectl create secret generic vault-init-keys \
+                  --from-file=vault-init.json=/tmp/vault-init.json \
+                  --namespace=vault || true
+                
+                # Auto-unseal with AWS KMS (if configured)
+                echo "Vault will auto-unseal using AWS KMS."
+              else
+                echo "Vault already initialized."
+              fi
+              
+              # Login with root token (from init or existing)
+              if [ -f /tmp/vault-init.json ]; then
+                ROOT_TOKEN=$(cat /tmp/vault-init.json | jq -r '.root_token')
+              else
+                echo "Using existing root token from secret..."
+                ROOT_TOKEN=$(kubectl get secret vault-root-token -n vault -o jsonpath='{.data.token}' | base64 -d)
+              fi
+              
+              vault login "$ROOT_TOKEN"
+              
+              echo "Enabling audit logging..."
+              vault audit enable file file_path=/vault/audit/audit.log || echo "Audit already enabled"
+              
+              echo "Enabling secrets engines..."
+              vault secrets enable -path=secret kv-v2 || echo "KV already enabled"
+              vault secrets enable -path=database database || echo "Database already enabled"
+              vault secrets enable -path=transit transit || echo "Transit already enabled"
+              vault secrets enable -path=pki pki || echo "PKI already enabled"
+              vault secrets enable -path=aws aws || echo "AWS already enabled"
+              
+              echo "Configuring PKI..."
+              vault secrets tune -max-lease-ttl=87600h pki
+              vault write pki/root/generate/internal \
+                common_name="FlowTicket Root CA" \
+                ttl=87600h || echo "PKI root already configured"
+              
+              vault write pki/config/urls \
+                issuing_certificates="https://vault.yourdomain.com/v1/pki/ca" \
+                crl_distribution_points="https://vault.yourdomain.com/v1/pki/crl"
+              
+              vault write pki/roles/flowticket-dot-com \
+                allowed_domains="yourdomain.com,*.yourdomain.com" \
+                allow_subdomains=true \
+                max_ttl=72h
+              
+              echo "Applying policies..."
+              vault policy write flowticket-app /vault/policies/flowticket-app-policy.hcl
+              vault policy write flowticket-admin /vault/policies/flowticket-admin-policy.hcl
+              vault policy write flowticket-monitoring /vault/policies/flowticket-monitoring-policy.hcl
+              vault policy write flowticket-backup /vault/policies/flowticket-backup-policy.hcl
+              vault policy write flowticket-cicd /vault/policies/flowticket-cicd-policy.hcl
+              
+              echo "Enabling Kubernetes auth..."
+              vault auth enable kubernetes || echo "Kubernetes auth already enabled"
+              
+              vault write auth/kubernetes/config \
+                kubernetes_host="https://$KUBERNETES_PORT_443_TCP_ADDR:443" \
+                kubernetes_ca_cert=@/var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+                token_reviewer_jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token
+              
+              echo "Creating Kubernetes auth roles..."
+              vault write auth/kubernetes/role/flowticket-app \
+                bound_service_account_names=flowticket-app \
+                bound_service_account_namespaces=production \
+                policies=flowticket-app \
+                ttl=1h
+              
+              vault write auth/kubernetes/role/flowticket-backup \
+                bound_service_account_names=postgres-backup \
+                bound_service_account_namespaces=production \
+                policies=flowticket-backup \
+                ttl=24h
+              
+              vault write auth/kubernetes/role/flowticket-monitoring \
+                bound_service_account_names=prometheus \
+                bound_service_account_namespaces=monitoring \
+                policies=flowticket-monitoring \
+                ttl=24h
+              
+              echo "Creating Transit encryption keys..."
+              vault write -f transit/keys/flowticket-pii || echo "PII key already exists"
+              vault write -f transit/keys/flowticket-backup || echo "Backup key already exists"
+              
+              echo "Vault initialization and configuration complete!"
+              echo ""
+              echo "Next steps:"
+              echo "1. Retrieve root token: kubectl get secret vault-init-keys -n vault -o jsonpath='{.data.vault-init\.json}' | base64 -d"
+              echo "2. Configure database secrets engine: vault write database/config/postgresql ..."
+              echo "3. Create database roles: vault write database/roles/flowticket-app ..."
+              echo "4. Update application deployments to use Vault"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tls
+              mountPath: /vault/tls
+              readOnly: true
+            - name: policies
+              mountPath: /vault/policies
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tls
+          secret:
+            secretName: vault-tls
+        - name: policies
+          configMap:
+            name: vault-policies
+        - name: tmp
+          emptyDir: {}
