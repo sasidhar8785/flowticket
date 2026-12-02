@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { ListToolbar, FilterChips } from './ListToolbar';
@@ -131,14 +131,14 @@ describe('useUrlListState', () => {
   it('keeps filters in the URL, resets the page on a filter change and clears them', async () => {
     render(<MemoryRouter initialEntries={['/x?tab=items']}><Probe /></MemoryRouter>);
     await userEvent.click(screen.getByText('page3'));
-    expect(screen.getByTestId('search').textContent).toBe('?tab=items&page=3');
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toBe('?tab=items&page=3'));
     await userEvent.click(screen.getByText('filter'));
-    expect(screen.getByTestId('search').textContent).toBe('?tab=items&status=active');
-    expect(screen.getByTestId('count').textContent).toBe('1');
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toBe('?tab=items&status=active'));
+    await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('1'));
     await userEvent.click(screen.getByText('sort'));
-    expect(screen.getByTestId('search').textContent).toContain('dir=desc');
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toContain('dir=desc'));
     await userEvent.click(screen.getByText('clear'));
-    expect(screen.getByTestId('search').textContent).toBe('?tab=items&dir=desc');
-    expect(screen.getByTestId('count').textContent).toBe('0');
+    await waitFor(() => expect(screen.getByTestId('search').textContent).toBe('?tab=items&dir=desc'));
+    await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('0'));
   });
 });
