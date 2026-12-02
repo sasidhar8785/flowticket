@@ -141,7 +141,7 @@ describe('AcceptInvite page', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Join Acme Support' }));
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(screen.getByTestId('where').textContent).toBe('/login?next=%2Faccept-invite');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login?next=%2Faccept-invite'));
     expect(JSON.parse(sessionStorage.getItem('flowticket-pending-invite') || '{}').value).toBe(TOKEN);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
