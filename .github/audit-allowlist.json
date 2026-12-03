@@ -1,0 +1,12 @@
+[
+  {
+    "ghsa": "GHSA-v2v4-37r5-5v8g",
+    "package": "ip-address (through geoip-lite 1.4)",
+    "reason": "Both advisories (GHSA-v2v4-37r5-5v8g: XSS in Address6 HTML methods; GHSA-mwp4-54f8-5fhr: Address4 leading-zero octets) are in the ip-address package that geoip-lite 1.4 pins. Only geoip-lite's offline database-update script uses it; lookup() never reaches it, FlowTicket does not feed addresses to ip-address, and nothing renders its output as HTML. geoip-lite 2 fixes both but needs Node.js 24 and the images run Node.js 20. Documented in SECURITY.md."
+  },
+  {
+    "ghsa": "GHSA-mwp4-54f8-5fhr",
+    "package": "ip-address (through geoip-lite 1.4)",
+    "reason": "Both advisories (GHSA-v2v4-37r5-5v8g: XSS in Address6 HTML methods; GHSA-mwp4-54f8-5fhr: Address4 leading-zero octets) are in the ip-address package that geoip-lite 1.4 pins. Only geoip-lite's offline database-update script uses it; lookup() never reaches it, FlowTicket does not feed addresses to ip-address, and nothing renders its output as HTML. geoip-lite 2 fixes both but needs Node.js 24 and the images run Node.js 20. Documented in SECURITY.md."
+  }
+]

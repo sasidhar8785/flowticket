@@ -1,0 +1,101 @@
+name: Kubernetes manifests
+
+# Two checks for everything under k8s/:
+#   1. schema validation of every manifest (kubeconform, no cluster needed);
+#   2. the monitoring manifests are applied to a throwaway kind cluster and Prometheus and Alertmanager must start,
+#      load their configuration and rules, and find each other.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s.yml'
+  pull_request:
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Schema validation (kubeconform)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install kubeconform
+        run: |
+          curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -v
+
+      - name: Validate manifests
+        run: |
+          # Only files that are Kubernetes manifests (they declare an apiVersion and a kind); shell scripts, JSON dashboards
+          # and plain config files are skipped. Custom resources without a published schema are ignored, not failed.
+          files=$(grep -rlE '^apiVersion:' k8s --include='*.yaml' --include='*.yml' | sort)
+          echo "$files" | sed 's/^/  /'
+          ./kubeconform -strict -ignore-missing-schemas -summary -skip Kustomization $files
+
+  monitoring-on-kind:
+    name: Monitoring stack on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a kind cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: flowticket-ci
+
+      - name: Apply Prometheus and Alertmanager
+        run: |
+          cd k8s/monitoring
+          kubectl apply -f namespace.yaml
+          # Optional secret the gateway scrape job reads (see prometheus-config.yaml); a throwaway value here.
+          kubectl -n flowticket-monitoring create secret generic flowticket-metrics-token --from-literal=token=ci-only-token
+          kubectl apply -f prometheus-config.yaml
+          kubectl apply -f prometheus-deployment.yaml
+          kubectl apply -f alertmanager-deployment.yaml
+
+      - name: Wait for the pods
+        run: |
+          kubectl -n flowticket-monitoring rollout status deployment/prometheus --timeout=300s
+          kubectl -n flowticket-monitoring rollout status deployment/alertmanager --timeout=300s
+          kubectl -n flowticket-monitoring get pods -o wide
+
+      - name: Prometheus loaded its configuration and every rule
+        run: |
+          kubectl -n flowticket-monitoring port-forward svc/prometheus 9090:9090 >/tmp/pf-prom.log 2>&1 &
+          kubectl -n flowticket-monitoring port-forward svc/alertmanager 9093:9093 >/tmp/pf-am.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:9090/-/ready >/dev/null && curl -sf localhost:9093/-/ready >/dev/null && break; sleep 2; done
+          curl -sf localhost:9090/-/ready
+          curl -sf localhost:9093/-/ready
+          # Rules evaluate (a rule with no data yet is fine; a rule with an error is not).
+          sleep 20
+          curl -sf localhost:9090/api/v1/rules > /tmp/rules.json
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open('/tmp/rules.json'))['data']['groups']
+          rules = [r for g in data for r in g['rules']]
+          bad = [r['name'] for r in rules if r.get('health') == 'err']
+          print(f"{len(data)} rule groups, {len(rules)} rules, {len(bad)} with errors")
+          if not rules:
+              sys.exit('no rules were loaded')
+          if bad:
+              sys.exit('rules with evaluation errors: ' + ', '.join(bad))
+          PY
+          # Prometheus found Alertmanager.
+          curl -sf localhost:9090/api/v1/alertmanagers | python3 -c "import json,sys; d=json.load(sys.stdin)['data']; n=len(d['activeAlertmanagers']); print('active alertmanagers:', n); sys.exit(0 if n else 'Prometheus did not find Alertmanager')"
+
+      - name: Show logs when something failed
+        if: failure()
+        run: |
+          kubectl -n flowticket-monitoring get pods,pvc,events || true
+          kubectl -n flowticket-monitoring logs deployment/prometheus --tail=80 || true
+          kubectl -n flowticket-monitoring logs deployment/alertmanager --tail=80 || true
