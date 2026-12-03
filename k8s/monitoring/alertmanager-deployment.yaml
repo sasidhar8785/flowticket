@@ -164,7 +164,10 @@ spec:
           args:
             - '--config.file=/etc/alertmanager/alertmanager.yml'
             - '--storage.path=/alertmanager'
-            - '--cluster.advertise-address=0.0.0.0:9093'
+            # Gossip between the replicas (HA). The advertise address is left to Alertmanager (it picks the pod IP); the peers are
+            # found through the headless Service below, which also lists pods that are not ready yet so they can find each other.
+            - '--cluster.listen-address=0.0.0.0:9094'
+            - '--cluster.peer=alertmanager-headless.flowticket-monitoring.svc.cluster.local:9094'
             - '--web.external-url=https://alertmanager.flowticket.yourdomain.com'
           ports:
             - name: web
@@ -220,3 +223,25 @@ spec:
       targetPort: 9094
   selector:
     app: alertmanager
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-headless
+  namespace: flowticket-monitoring
+  labels:
+    app: alertmanager
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: alertmanager
+  ports:
+    - name: cluster-tcp
+      port: 9094
+      targetPort: 9094
+      protocol: TCP
+    - name: cluster-udp
+      port: 9094
+      targetPort: 9094
+      protocol: UDP

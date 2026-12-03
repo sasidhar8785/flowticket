@@ -37,7 +37,8 @@ jobs:
         run: |
           # Only files that are Kubernetes manifests (they declare an apiVersion and a kind); shell scripts, JSON dashboards
           # and plain config files are skipped. Custom resources without a published schema are ignored, not failed.
-          files=$(grep -rlE '^apiVersion:' k8s --include='*.yaml' --include='*.yml' | sort)
+          # remove-dev-auth-bypass.patch.yaml holds partial Deployments for `kubectl patch`, not complete manifests.
+          files=$(grep -rlE '^apiVersion:' k8s --include='*.yaml' --include='*.yml' | grep -v 'remove-dev-auth-bypass.patch.yaml' | sort)
           echo "$files" | sed 's/^/  /'
           ./kubeconform -strict -ignore-missing-schemas -summary -skip Kustomization $files
 
@@ -98,4 +99,7 @@ jobs:
         run: |
           kubectl -n flowticket-monitoring get pods,pvc,events || true
           kubectl -n flowticket-monitoring logs deployment/prometheus --tail=80 || true
-          kubectl -n flowticket-monitoring logs deployment/alertmanager --tail=80 || true
+          for pod in $(kubectl -n flowticket-monitoring get pods -l app=alertmanager -o name); do
+            echo "--- $pod (current)"; kubectl -n flowticket-monitoring logs "$pod" --tail=60 || true
+            echo "--- $pod (previous)"; kubectl -n flowticket-monitoring logs "$pod" --previous --tail=60 || true
+          done
