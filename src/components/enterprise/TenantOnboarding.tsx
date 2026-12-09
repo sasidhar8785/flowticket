@@ -372,7 +372,7 @@ export const TenantOnboarding: React.FC = () => {
   };
 
   const completionById: Record<string, boolean> = {
-    'company-info': !!(settings.companyName && settings.domain && settings.supportEmail),
+    'company-info': !!(settings.companyName && settings.domain),
     'branding': !!settings.primaryColor,
     'ticket-setup': settings.ticketCategories.length > 0 && settings.priorities.length > 0,
     'sla-setup': settings.slaOptions.length > 0,

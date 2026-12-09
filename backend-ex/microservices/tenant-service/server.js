@@ -500,7 +500,8 @@ app.get('/tenant/:id/settings', authenticateToken, async (req, res) => {
         ts.workflows_enabled,
         ts.cmdb_enabled,
         ts.analytics_enabled,
-        ts.settings
+        ts.settings,
+        t.settings AS tenant_json
       FROM tenants t
       LEFT JOIN tenant_settings ts ON t.id = ts.tenant_id
       WHERE t.id = $1
@@ -535,7 +536,9 @@ app.get('/tenant/:id/settings', authenticateToken, async (req, res) => {
         workflowsEnabled: tenant.workflows_enabled,
         cmdbEnabled: tenant.cmdb_enabled,
         analyticsEnabled: tenant.analytics_enabled,
-        settings: tenant.settings || {},
+        // PUT /tenant and sign-up write tenants.settings (for example `setup`, the first-run wizard state); tenant_settings.settings
+        // holds the rest. Both are returned, the per-tenant table winning on a clash.
+        settings: { ...(tenant.tenant_json || {}), ...(tenant.settings || {}) },
         createdAt: tenant.created_at,
         updatedAt: tenant.updated_at
       }
