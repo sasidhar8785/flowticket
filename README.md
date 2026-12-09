@@ -55,7 +55,7 @@ cd flowticket
 ./install.sh
 ```
 
-`install.sh` creates `.env` with freshly generated secrets, builds the images, starts everything and waits until it is healthy. Then open the URL it prints (default <http://localhost:8080>). **The first account you create becomes the administrator**; after that, public sign-up is closed and the administrator adds everyone else.
+`install.sh` creates `.env` with freshly generated secrets, builds the images, starts everything and waits until it is healthy. Then open the URL it prints (default <http://localhost:8080>). **The first account you create becomes the administrator**; after that, public sign-up is closed and the administrator adds everyone else. A setup wizard opens on first sign-in: organization details, ticket categories and response targets, then e-mail, AI and your tools (Slack, Teams, Jira and more, each with a Test button), then inviting the team. Every step can be skipped, and everything stays under Settings afterwards.
 
 What runs: `web` (nginx: the React app plus a same-origin proxy for `/api`, `/auth/*` and WebSockets), `app` (the API gateway and all backend services in one container), `postgres` and `redis` (internal network only, not published). Only one port, `8080`, is exposed.
 

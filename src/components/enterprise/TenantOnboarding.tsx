@@ -10,7 +10,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
+import EmailSettings from "@/components/settings/EmailSettings";
+import AiSettings from "@/components/settings/AiSettings";
+import IntegrationsSettings from "@/components/settings/IntegrationsSettings";
 import { tenantService } from "@/services/TenantService";
 import { apiClient } from "@/lib/api-client";
 import { UserService } from "@/services/userService";
@@ -26,7 +29,8 @@ import {
   Mail,
   Palette,
   Shield,
-  Zap
+  Zap,
+  Bot
 } from "lucide-react";
 
 interface OnboardingStep {
@@ -54,6 +58,7 @@ interface TenantSettings {
 
 export const TenantOnboarding: React.FC = () => {
   const { toast } = useToast();
+  const navigate = useNavigate();
   // Safely get auth context, handle case where it's not available
   let tenantId = null;
   let userRole = null;
@@ -112,15 +117,27 @@ export const TenantOnboarding: React.FC = () => {
       required: true
     },
     {
-      id: 'users-invites',
-      title: 'Invite your team',
-      description: 'Invite team members to your workspace',
+      id: 'email',
+      title: 'E-mail',
+      description: 'Choose how FlowTicket sends e-mail (invitations, password resets, notifications) and send a test message',
       required: false
     },
     {
-      id: 'integration',
-      title: 'Integrations',
-      description: 'Connect email and webhooks',
+      id: 'ai',
+      title: 'AI assistant',
+      description: 'Add an AI provider key to turn on AI suggestions and summaries',
+      required: false
+    },
+    {
+      id: 'connect',
+      title: 'Connect your tools',
+      description: 'Connect Slack, Teams, Jira and more, and test each connection',
+      required: false
+    },
+    {
+      id: 'users-invites',
+      title: 'Invite your team',
+      description: 'Invite team members to your workspace',
       required: false
     }
   ];
@@ -161,18 +178,18 @@ export const TenantOnboarding: React.FC = () => {
     }
   };
 
-  const saveSettings = async () => {
-    if (!tenantId) return;
+  const saveSettings = async (): Promise<boolean> => {
+    if (!tenantId) return false;
 
     if (!settings.companyName.trim() || !settings.domain.trim()) {
       toast({ title: 'Company name and domain are required', variant: 'destructive' });
       setCurrentStep(0);
-      return;
+      return false;
     }
     if (settings.supportEmail && !/^\S+@\S+\.\S+$/.test(settings.supportEmail)) {
       toast({ title: 'Enter a valid support email', variant: 'destructive' });
       setCurrentStep(0);
-      return;
+      return false;
     }
 
     try {
@@ -208,6 +225,7 @@ export const TenantOnboarding: React.FC = () => {
         title: "Progress saved",
         description: "Your changes were saved."
       });
+      return true;
 
     } catch (error) {
       console.error('Error saving settings:', error);
@@ -216,6 +234,7 @@ export const TenantOnboarding: React.FC = () => {
         description: "Try again in a moment.",
         variant: "destructive"
       });
+      return false;
     } finally {
       setLoading(false);
     }
@@ -358,11 +377,28 @@ export const TenantOnboarding: React.FC = () => {
     'ticket-setup': settings.ticketCategories.length > 0 && settings.priorities.length > 0,
     'sla-setup': settings.slaOptions.length > 0,
     'users-invites': invitesSent,
-    'integration': false,
   };
-  const steps: OnboardingStep[] = stepDefinitions.map(step => ({ ...step, completed: completionById[step.id] }));
-  const completedSteps = steps.filter(step => step.completed).length;
-  const progress = (completedSteps / steps.length) * 100;
+  const steps: OnboardingStep[] = stepDefinitions.map(step => ({ ...step, completed: !!completionById[step.id] }));
+  const progress = ((currentStep + 1) / steps.length) * 100;
+  const isLastStep = currentStep === steps.length - 1;
+
+  // Records the outcome on the organization so the wizard stops opening by itself (see SetupGate in App.tsx).
+  const closeSetup = async (outcome: 'done' | 'skipped') => {
+    if (!tenantId) return;
+    try {
+      setLoading(true);
+      if (outcome === 'done' && !(await saveSettings())) return;
+      await tenantService.updateTenantSettings(tenantId, { setup: outcome });
+      toast(outcome === 'done'
+        ? { title: 'Setup finished', description: 'You can change any of this later in Settings.' }
+        : { title: 'Setup skipped', description: 'Everything here is also under Settings. Open Set up your organization again at /onboarding.' });
+      navigate('/dashboard', { replace: true });
+    } catch {
+      toast({ title: "Couldn't close setup", description: 'Try again in a moment.', variant: 'destructive' });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (userRole !== 'tenant_admin' && userRole !== 'global_admin') {
     return (
@@ -601,20 +637,14 @@ export const TenantOnboarding: React.FC = () => {
           </div>
         );
 
-      case 'integration':
-        return (
-          <div className="space-y-4">
-            <div>
-              <Label>Integrations</Label>
-              <p className="text-sm text-muted-foreground">
-                Email and webhook connections are managed on the integrations page.
-              </p>
-            </div>
-            <Button asChild variant="outline" className="min-h-[44px]">
-              <Link to="/settings/integrations">Open integrations</Link>
-            </Button>
-          </div>
-        );
+      case 'email':
+        return <EmailSettings />;
+
+      case 'ai':
+        return <AiSettings />;
+
+      case 'connect':
+        return <IntegrationsSettings />;
 
       default:
         return <div>Step content not found</div>;
@@ -632,9 +662,12 @@ export const TenantOnboarding: React.FC = () => {
         </div>
         <div className="text-right">
           <div className="text-sm text-muted-foreground">
-            Progress: {completedSteps} of {steps.length} steps
+            Step {currentStep + 1} of {steps.length}
           </div>
-          <Progress value={progress} className="w-32 mt-1" />
+          <Progress value={progress} className="w-32 mt-1" aria-label={`Step ${currentStep + 1} of ${steps.length}`} />
+          <Button variant="ghost" className="mt-1 min-h-[44px]" onClick={() => closeSetup('skipped')} disabled={loading}>
+            Skip for now
+          </Button>
         </div>
       </div>
 
@@ -689,7 +722,9 @@ export const TenantOnboarding: React.FC = () => {
                 {steps[currentStep].id === 'ticket-setup' && <Settings className="h-5 w-5" />}
                 {steps[currentStep].id === 'sla-setup' && <Shield className="h-5 w-5" />}
                 {steps[currentStep].id === 'users-invites' && <Users className="h-5 w-5" />}
-                {steps[currentStep].id === 'integration' && <Zap className="h-5 w-5" />}
+                {steps[currentStep].id === 'email' && <Mail className="h-5 w-5" />}
+                {steps[currentStep].id === 'ai' && <Bot className="h-5 w-5" />}
+                {steps[currentStep].id === 'connect' && <Zap className="h-5 w-5" />}
                 <span>{steps[currentStep].title}</span>
               </CardTitle>
               <CardDescription>
@@ -714,14 +749,17 @@ export const TenantOnboarding: React.FC = () => {
                     {loading ? 'Saving…' : 'Save progress'}
                   </Button>
                   
-                  <Button
-                    className="min-h-[44px]"
-                    onClick={nextStep}
-                    disabled={currentStep === steps.length - 1}
-                  >
-                    Next
-                    <ArrowRight className="h-4 w-4 ml-2" />
-                  </Button>
+                  {isLastStep ? (
+                    <Button className="min-h-[44px]" onClick={() => closeSetup('done')} disabled={loading}>
+                      Finish setup
+                      <CheckCircle className="h-4 w-4 ml-2" />
+                    </Button>
+                  ) : (
+                    <Button className="min-h-[44px]" onClick={nextStep}>
+                      Next
+                      <ArrowRight className="h-4 w-4 ml-2" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardContent>

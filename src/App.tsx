@@ -11,6 +11,7 @@ import { NotificationProvider } from '@/contexts/NotificationContext';
 import { FeatureGateProvider } from '@/hooks/useFeatureGate';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
+import { SetupGate } from '@/components/setup/SetupGate';
 import LoadingScreen from '@/components/ui/LoadingScreen';
 import { canAccessPath, homePathFor } from '@/lib/permissions';
 
@@ -150,7 +151,7 @@ function ProtectedRoutes() {
           <CustomFieldsProvider>
             <NotificationProvider>
               <Routes>
-                <Route element={<RoleGate><AppLayout /></RoleGate>}>
+                <Route element={<RoleGate><SetupGate><AppLayout /></SetupGate></RoleGate>}>
                   <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/tickets" element={<EnterpriseTicketsList />} />
                   <Route path="/tickets/new" element={<EnterpriseNewTicket />} />

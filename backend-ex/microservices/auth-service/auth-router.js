@@ -549,6 +549,9 @@ export function createAuthRouter({ pool, jwt, bcrypt, jwtConfig, mailer = null, 
         if (row && !row.contact_sales) plan = { id: row.id, name: row.name, price: row.price_monthly, known: true };
       }
       const profile = {
+        // The first-run setup wizard opens for this organization's administrators until they finish or skip it
+        // (src/components/enterprise/TenantOnboarding.tsx sets setup to 'done' or 'skipped'). Older tenants have no value and never see it.
+        setup: 'pending',
         signup_profile: {
           team_size: teamSize, industry, requested_plan: requestedPlan, source: 'signup',
           ...(requestedPlan && requestedPlan !== plan.id ? { plan_note: 'The requested plan needs a conversation with sales; the organization started on Free.' } : {}),
