@@ -184,7 +184,7 @@ Tested in this repository: the backend unit suite, the frontend unit suite, type
 Not tested against real services, because they need accounts that the project does not have:
 
 - Slack, Jira, Microsoft Teams, e-mail providers (SMTP, SendGrid), AI providers and cloud-monitoring connectors. The connection code, credential encryption and error handling have unit tests, but nobody has run them against the live services. If one does not work for you, please open an issue with the provider's error message.
-- The optional monitoring stack (Prometheus, Grafana, Alertmanager). `npm run check:monitoring` checks statically that every alert rule and dashboard panel uses a metric the services emit, and the metrics were observed on a running stack. The Prometheus, Grafana and Alertmanager containers themselves, and alert delivery, have not been run.
+- Slack and e-mail alert delivery from Alertmanager. The optional monitoring stack itself (Prometheus, Grafana, Alertmanager) was run with Docker Compose, all scrape targets came up, every rule and dashboard panel evaluated, and an alert was delivered to a test webhook. The Kubernetes monitoring manifests start on a throwaway kind cluster in CI. Delivery to Slack or e-mail receivers needs your own credentials (see `docs/DEPLOYMENT.md`) and has not been run. Kubernetes support beyond the monitoring manifests is experimental.
 - Antivirus scanning of uploads is off unless you point `UPLOAD_SCAN_CLAMD` at a ClamAV daemon.
 
 The few moderate dependency advisories that have no upstream fix are listed in [SECURITY.md](SECURITY.md).
