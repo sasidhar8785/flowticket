@@ -1,6 +1,7 @@
 ---
 # Alertmanager Deployment
-# Alert routing and notification management
+# Alert routing. Ships with no notification destination (alerts are visible in the Alertmanager UI); see the ADMIN
+# blocks in the config below to add e-mail, a webhook or Slack.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,137 +9,121 @@ metadata:
   namespace: flowticket-monitoring
 data:
   alertmanager.yml: |
+    # FlowTicket - Alertmanager routing.
+    #
+    # WHAT YOU MUST DO: this file ships with NO notification destination, so out of the box alerts are only listed in the
+    # Alertmanager UI (kubectl -n flowticket-monitoring port-forward svc/alertmanager 9093) and in Prometheus (port-forward svc/prometheus 9090, /alerts). To be told when something
+    # breaks, add one destination to the receivers below (see "ADMIN" blocks): a chat webhook, e-mail (SMTP) or any
+    # generic webhook. Alertmanager does not expand ${ENV} variables in this file; put the real value here, or keep the
+    # secret in a Kubernetes Secret mounted under /etc/alertmanager/secrets and point at it (slack_configs: api_url_file, webhook_configs: url_file,
+    # email_configs: auth_password_file). Never commit real webhook URLs, SMTP passwords or API keys.
+    #
+    # After editing: kubectl -n flowticket-monitoring apply -f alertmanager-deployment.yaml
+    #                kubectl -n flowticket-monitoring rollout restart deployment/alertmanager
+    #
+    # Labels used for routing are the ones the rules set: severity (critical | warning) and team
+    # (platform | database | cache | security | support | infrastructure).
+
     global:
       resolve_timeout: 5m
-      slack_api_url: 'YOUR_SLACK_WEBHOOK_URL'  # CONFIGURE THIS
-      pagerduty_url: 'https://events.pagerduty.com/v2/enqueue'
-    
-    # Template for notification messages
-    templates:
-      - '/etc/alertmanager/templates/*.tmpl'
-    
-    # Routing tree
+      # ADMIN (e-mail): uncomment and fill in to use email_configs below.
+      # smtp_smarthost: 'smtp.example.com:587'
+      # smtp_from: 'flowticket-alerts@example.com'
+      # smtp_auth_username: 'flowticket-alerts@example.com'
+      # smtp_auth_password_file: '/etc/alertmanager/secrets/smtp_password'   # file from a mounted Secret
+
     route:
-      group_by: ['alertname', 'cluster', 'service']
+      receiver: 'default'
+      group_by: ['alertname', 'severity', 'service', 'service_name']
       group_wait: 10s
       group_interval: 10s
       repeat_interval: 12h
-      receiver: 'default'
-      
+
       routes:
-        # Critical alerts go to PagerDuty
-        - match:
-            severity: critical
-          receiver: 'pagerduty-critical'
+        # Security alerts first (and keep going, so a critical security alert also reaches the critical receiver).
+        - matchers:
+            - team="security"
+          receiver: 'security-alerts'
+          repeat_interval: 15m
           continue: true
-        
-        # Critical alerts also go to Slack
-        - match:
-            severity: critical
-          receiver: 'slack-critical'
-        
-        # Warning alerts go to Slack
-        - match:
-            severity: warning
-          receiver: 'slack-warnings'
-        
-        # Business metrics alerts
-        - match:
-            category: business
-          receiver: 'slack-business'
-        
-        # Database alerts
-        - match:
-            category: database
-          receiver: 'slack-infrastructure'
-        
-        # Security alerts
-        - match:
-            category: security
-          receiver: 'slack-security'
+
+        # Database alerts (database pool, PostgreSQL, Redis)
+        - matchers:
+            - team=~"database|cache"
+          receiver: 'database-alerts'
+          continue: true
+
+        # Critical alerts: immediate notification, repeated until fixed
+        - matchers:
+            - severity="critical"
+          receiver: 'critical-alerts'
           group_wait: 0s
-    
-    # Alert receivers/integrations
+          repeat_interval: 30m
+
+        # Warning alerts: grouped notification
+        - matchers:
+            - severity="warning"
+          receiver: 'warning-alerts'
+          group_wait: 30s
+          repeat_interval: 4h
+
     receivers:
+      # Receivers without a destination are valid: the alert stays visible in the Alertmanager UI.
       - name: 'default'
-        slack_configs:
-          - channel: '#flowticket-alerts'
-            title: 'FlowTicket Alert'
-            text: '{{ range .Alerts }}{{ .Annotations.description }}{{ end }}'
-      
-      - name: 'pagerduty-critical'
-        pagerduty_configs:
-          - service_key: 'YOUR_PAGERDUTY_SERVICE_KEY'  # CONFIGURE THIS
-            description: '{{ .CommonAnnotations.summary }}'
-            details:
-              firing: '{{ .Alerts.Firing | len }}'
-              resolved: '{{ .Alerts.Resolved | len }}'
-      
-      - name: 'slack-critical'
-        slack_configs:
-          - channel: '#flowticket-critical'
-            color: 'danger'
-            title: '🚨 CRITICAL: {{ .CommonLabels.alertname }}'
-            text: |
-              *Summary:* {{ .CommonAnnotations.summary }}
-              *Description:* {{ .CommonAnnotations.description }}
-              *Severity:* {{ .CommonLabels.severity }}
-              *Service:* {{ .CommonLabels.service }}
-            actions:
-              - type: button
-                text: 'View in Prometheus'
-                url: 'http://prometheus:9090/alerts'
-              - type: button
-                text: 'View in Grafana'
-                url: 'http://grafana:3000/alerting/list'
-      
-      - name: 'slack-warnings'
-        slack_configs:
-          - channel: '#flowticket-warnings'
-            color: 'warning'
-            title: '⚠️ WARNING: {{ .CommonLabels.alertname }}'
-            text: |
-              *Summary:* {{ .CommonAnnotations.summary }}
-              *Description:* {{ .CommonAnnotations.description }}
-      
-      - name: 'slack-business'
-        slack_configs:
-          - channel: '#flowticket-business-metrics'
-            color: 'good'
-            title: '📊 Business Metric Alert: {{ .CommonLabels.alertname }}'
-            text: '{{ .CommonAnnotations.description }}'
-      
-      - name: 'slack-infrastructure'
-        slack_configs:
-          - channel: '#flowticket-infrastructure'
-            color: 'warning'
-            title: '🗄️ Infrastructure Alert: {{ .CommonLabels.alertname }}'
-            text: '{{ .CommonAnnotations.description }}'
-      
-      - name: 'slack-security'
-        slack_configs:
-          - channel: '#flowticket-security'
-            color: 'danger'
-            title: '🔒 Security Alert: {{ .CommonLabels.alertname }}'
-            text: |
-              *IMMEDIATE ATTENTION REQUIRED*
-              {{ .CommonAnnotations.description }}
-    
-    # Inhibition rules (suppress alerts based on other alerts)
+      - name: 'critical-alerts'
+      - name: 'warning-alerts'
+      - name: 'database-alerts'
+      - name: 'security-alerts'
+
+      # ADMIN: example destinations. Copy ONE of these blocks into the receiver(s) you want, e.g.
+      #
+      #   - name: 'critical-alerts'
+      #     email_configs:
+      #       - to: 'oncall@example.com'
+      #         send_resolved: true
+      #         headers:
+      #           Subject: '[FlowTicket {{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+      #         text: |
+      #           {{ range .Alerts }}{{ .Annotations.summary }}
+      #           {{ .Annotations.description }}
+      #           {{ end }}
+      #
+      #   - name: 'critical-alerts'
+      #     webhook_configs:                       # chat tool, ticket system, your own handler ...
+      #       - url_file: '/etc/alertmanager/secrets/webhook_url'   # file containing the URL
+      #         send_resolved: true
+      #
+      #   - name: 'critical-alerts'
+      #     slack_configs:
+      #       - api_url_file: '/etc/alertmanager/secrets/slack_webhook_url'   # file containing the Slack incoming-webhook URL
+      #         channel: '#flowticket-alerts'
+      #         title: '{{ .GroupLabels.alertname }}'
+      #         text: '{{ range .Alerts }}{{ .Annotations.summary }}: {{ .Annotations.description }}{{ end }}'
+      #         send_resolved: true
+
     inhibit_rules:
-      # Inhibit warning if critical is firing for same service
-      - source_match:
-          severity: 'critical'
-        target_match:
-          severity: 'warning'
+      # A critical alert hides the warning of the same alert name for the same service.
+      - source_matchers:
+          - severity="critical"
+        target_matchers:
+          - severity="warning"
         equal: ['alertname', 'service']
-      
-      # Inhibit all alerts if service is down
-      - source_match:
-          alertname: 'ServiceDown'
-        target_match_re:
-          alertname: '.*'
-        equal: ['service']
+
+      # The 1-minute ServiceDown already reports a service that cannot be scraped: do not repeat it as ServiceTargetDown.
+      - source_matchers:
+          - alertname="ServiceDown"
+        target_matchers:
+          - alertname="ServiceTargetDown"
+        equal: ['instance']
+
+      # When the gateway is down, the services' own latency / error warnings are noise.
+      - source_matchers:
+          - alertname=~"ServiceDown|ServiceTargetDown"
+          - service_name="api-gateway"
+        target_matchers:
+          - severity="warning"
+          - team="platform"
+        equal: []
 ---
 apiVersion: apps/v1
 kind: Deployment

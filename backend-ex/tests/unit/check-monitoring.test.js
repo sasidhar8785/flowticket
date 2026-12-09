@@ -187,6 +187,18 @@ receivers:
     expect(errors.some((e) => e.includes('real webhook URL'))).toBe(true);
   });
 
+  it('Alertmanager: a YOUR_... template placeholder is refused (the pod would crash with "unsupported scheme")', () => {
+    const am = `global:
+  slack_api_url: 'YOUR_SLACK_WEBHOOK_URL'
+route:
+  receiver: default
+receivers:
+  - name: default
+`;
+    const errors = run({ 'backend-ex/monitoring/rules/a.yml': good, 'backend-ex/monitoring/alertmanager/alertmanager.yml': am });
+    expect(errors.some((e) => e.includes('template placeholder'))).toBe(true);
+  });
+
   it('a missing bind-mounted file of a monitoring service', () => {
     const compose = `services:
   prometheus:

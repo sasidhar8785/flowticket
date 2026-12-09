@@ -13,7 +13,8 @@
  *   - the two rule directories of the Docker stacks differ, an alert has no severity or summary, a rule set has no
  *     monitoring self-check (absent(up{job="flowticket"}) and up == 0), alert names repeat inside one rule set;
  *   - an Alertmanager route points at a missing receiver or matches on a label that no rule sets, or the file holds an
- *     unexpanded ${ENV} placeholder or something that looks like a real webhook URL / key;
+ *     unexpanded ${ENV} placeholder, a YOUR_... template placeholder (Alertmanager refuses to load it) or something that looks
+ *     like a real webhook URL / key;
  *   - a bind-mounted file of the monitoring compose services does not exist.
  *
  * DECLARED METRICS = every family registered by backend-ex/shared/metrics.cjs (which loads simple-metrics.cjs and
@@ -369,6 +370,7 @@ export function checkMonitoring({ repoRoot = REPO_ROOT, declared = loadDeclaredM
     checkRoute(doc.route, 'route');
     const text = JSON.stringify(doc);
     if (/\$\{[A-Z_]+\}/.test(text)) err(`${origin}: contains an unexpanded \${ENV} placeholder; Alertmanager does not expand environment variables`);
+    if (/\b(?:YOUR|REPLACE|CHANGEME)_[A-Z_]{3,}/.test(text)) err(`${origin}: contains a template placeholder such as YOUR_SLACK_WEBHOOK_URL; Alertmanager refuses to load it ("unsupported scheme"). Ship without a destination and document how to add one`);
     if (SECRET_LIKE.test(text)) err(`${origin}: contains something that looks like a real webhook URL, token or key; use a *_file setting`);
   }
   for (const file of roots.flatMap((root) => walk(root, (n) => /alertmanager.*\.ya?ml$/.test(n)))) {
