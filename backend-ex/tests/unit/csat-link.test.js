@@ -20,7 +20,10 @@ describe('CSAT signed links', () => {
     const [payload, sig] = token.split('.');
     const forged = Buffer.from(JSON.stringify({ v: 1, tid: 'TICK-999', tn: TICKET.tenant_id, exp: 4102444800 })).toString('base64url');
     expect(csat.verifyCsatToken(`${forged}.${sig}`)).toEqual({ ok: false, reason: 'signature' });
-    expect(csat.verifyCsatToken(`${payload}.${sig.slice(0, -2)}AA`)).toEqual({ ok: false, reason: 'signature' });
+    // Change the FIRST character: it carries six significant bits, so the decoded signature always differs. (Replacing the
+    // last characters is flaky: they hold padding bits, so about 1 in 1000 replacements decodes to the same bytes.)
+    const flipped = `${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`;
+    expect(csat.verifyCsatToken(`${payload}.${flipped}`)).toEqual({ ok: false, reason: 'signature' });
   });
 
   it('rejects malformed input without throwing', () => {

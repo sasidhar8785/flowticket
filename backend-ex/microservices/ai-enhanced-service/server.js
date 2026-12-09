@@ -8,7 +8,6 @@ import { body, validationResult } from 'express-validator';
 import axios from 'axios';
 import OpenAI from 'openai';
 import Anthropic from '@anthropic-ai/sdk';
-import natural from 'natural';
 import Sentiment from 'sentiment';
 import nlp from 'compromise';
 import { createClient } from 'redis';
