@@ -183,7 +183,7 @@ Tested in this repository: the backend unit suite, the frontend unit suite, type
 
 Not tested against real services, because they need accounts that the project does not have:
 
-- Slack, Jira, Microsoft Teams, e-mail providers (SMTP, SendGrid), AI providers and cloud-monitoring connectors. The connection code, credential encryption and error handling have unit tests, but nobody has run them against the live services. If one does not work for you, please open an issue with the provider's error message.
+- Slack, Jira, Microsoft Teams, SendGrid, AI providers and cloud-monitoring connectors. (SMTP e-mail was run against a real SMTP server, a throwaway Ethereal account: STARTTLS on port 587, login, verify and send worked, and a wrong password returns a clear error. Hosted SMTP providers such as SES, Mailgun or Gmail were not tried.) The connection code, credential encryption and error handling have unit tests, but nobody has run them against the live services. If one does not work for you, please open an issue with the provider's error message.
 - Slack and e-mail alert delivery from Alertmanager. The optional monitoring stack itself (Prometheus, Grafana, Alertmanager) was run with Docker Compose, all scrape targets came up, every rule and dashboard panel evaluated, and an alert was delivered to a test webhook. The Kubernetes monitoring manifests start on a throwaway kind cluster in CI. Delivery to Slack or e-mail receivers needs your own credentials (see `docs/DEPLOYMENT.md`) and has not been run. Kubernetes support beyond the monitoring manifests is experimental.
 - Antivirus scanning of uploads is off unless you point `UPLOAD_SCAN_CLAMD` at a ClamAV daemon.
 
